@@ -95,17 +95,23 @@
       "temperature": {
         "type": "number",
         "title": "温度",
-        "default": 0.0
+        "default": 0.0,
+        "minimum": 0,
+        "maximum": 2
       },
       "max_tokens": {
         "type": "integer",
         "title": "最大输出 Token",
-        "default": 512
+        "default": 512,
+        "minimum": 1,
+        "maximum": 65536
       },
       "timeout": {
         "type": "number",
         "title": "超时（秒）",
-        "default": 60
+        "default": 60,
+        "minimum": 1,
+        "maximum": 600
       }
     }
   }

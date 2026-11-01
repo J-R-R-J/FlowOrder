@@ -8,6 +8,7 @@ from typing import Any
 
 from ..util import json_safe, now_iso
 from ..ws.manager import ConnectionManager
+from .broadcast import BroadcastBus
 from .state import WorkflowRunState
 
 
@@ -37,6 +38,11 @@ class RunContext:
         # 本次运行共享的 Flow State；节点可用 flow_state 读写。
         self.flow_state: dict[str, Any] = {}
         self.flow_state_lock = threading.RLock()
+        # 本次运行内的广播总线；接收端可以独立冷却、丢弃冷却期数据包。
+        self.broadcast_bus = BroadcastBus()
+        # 模板节点定义与显示名，供侦测器按 ID / 名称定位目标。
+        self.node_defs: dict[str, dict[str, Any]] = {}
+        self.node_labels: dict[str, str] = {}
 
     @property
     def cancelled(self) -> bool:

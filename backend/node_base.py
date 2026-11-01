@@ -96,6 +96,11 @@ class BaseNode:
     }
     requires: ClassVar[dict[str, Any]] = {}
     source: ClassVar[str] = "builtin"
+    # 广播接收端没有输入边，但仍要等待发送端；执行器会为这类节点
+    # 预留额外工作线程，避免接收端把线程池占满导致发送端无法启动。
+    deferred_start: ClassVar[bool] = False
+    # 发送端用于执行器判断何时关闭尚未结束的广播频道。
+    broadcast_sender: ClassVar[bool] = False
 
     def __init__(self, **params: Any) -> None:
         self.params = _apply_defaults(self.params_schema, params)

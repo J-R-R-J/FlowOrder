@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "ai_chat_context",
+  "name": "AI 对话（上下文）",
+  "description": "带会话记忆、本地知识检索与提示词模板的多轮 AI 对话。先在「设置 → 模型与密钥」配置 API Key 和默认模型；知识库为空时也能正常回答。模型失败时不会写入半轮对话。",
+  "variables": {
+    "session": "flow-chat"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "label": "用户输入",
+      "params": {
+        "payload": "你好，请用一句话介绍你自己。"
+      },
+      "x": 80,
+      "y": 260
+    },
+    {
+      "id": "memory_read",
+      "type": "agent_memory",
+      "label": "读取会话历史",
+      "params": {
+        "session": "{{session}}",
+        "mode": "read",
+        "max_messages": 40
+      },
+      "x": 360,
+      "y": 100
+    },
+    {
+      "id": "knowledge",
+      "type": "knowledge_search",
+      "label": "检索本地知识",
+      "params": {
+        "collection": "default",
+        "query": "{{input.payload}}",
+        "top_k": 4,
+        "min_score": 0,
+        "max_chars": 1200
+      },
+      "x": 360,
+      "y": 420
+    },
+    {
+      "id": "prompt",
+      "type": "prompt_template",
+      "label": "组装知识上下文",
+      "params": {
+        "role": "你是一个有上下文记忆的 AI 助手。优先依据用户问题和本地资料回答；资料不足时明确说明，不要编造。",
+        "template": "用户问题：{{input.query}}\n\n可参考的本地知识：\n{{input.text}}\n\n请直接回答用户。",
+        "append_input": false
+      },
+      "x": 640,
+      "y": 420
+    },
+    {
+      "id": "model",
+      "type": "agent_model",
+      "label": "对话模型",
+      "params": {
+        "provider": "deepseek",
+        "model": "",
+        "system_prompt": "你是一个有上下文记忆的 AI 助手。回答准确、简洁，必要时说明依据。",
+        "prompt": "{{prompt}}",
+        "temperature": 0.7,
+        "max_tokens": 2048,
+        "reasoning_effort": "auto",
+        "response_format": "text",
+        "use_history": true,
+        "batch": false,
+        "timeout": 120
+      },
+      "x": 920,
+      "y": 250
+    },
+    {
+      "id": "memory_exchange",
+      "type": "agent_memory",
+      "label": "写入本轮对话",
+      "params": {
+        "session": "{{session}}",
+        "mode": "append_exchange",
+        "user_content": "{{question}}",
+        "assistant_content": "{{input.text}}",
+        "max_messages": 40
+      },
+      "x": 1200,
+      "y": 250
+    },
+    {
+      "id": "reply",
+      "type": "reply",
+      "label": "显示回复",
+      "params": {
+        "message": "{{input.text}}",
+        "format": "text",
+        "level": "success"
+      },
+      "x": 1480,
+      "y": 250
+    }
+  ],
+  "edges": [
+    {"id": "e1", "source": "start", "target": "memory_read", "source_port": "trigger", "target_port": "input"},
+    {"id": "e2", "source": "start", "target": "knowledge", "source_port": "trigger", "target_port": "input"},
+    {"id": "e3", "source": "memory_read", "target": "model", "source_port": "messages", "target_port": "history"},
+    {"id": "e4", "source": "knowledge", "target": "prompt", "source_port": "text", "target_port": "input"},
+    {"id": "e5", "source": "prompt", "target": "model", "source_port": "text", "target_port": "prompt"},
+    {"id": "e6", "source": "model", "target": "memory_exchange", "source_port": "text", "target_port": "input"},
+    {"id": "e7", "source": "start", "target": "memory_exchange", "source_port": "payload", "target_port": "question"},
+    {"id": "e8", "source": "memory_exchange", "target": "reply", "source_port": "text", "target_port": "input"}
+  ]
+}

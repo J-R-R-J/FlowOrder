@@ -423,6 +423,9 @@ a { color: var(--accent); }
   flex: 0 0 auto;
 }
 .heading-actions { display: flex; align-items: center; gap: 4px; }
+.heading-actions .icon-btn { width: 26px; height: 26px; border: 1px solid var(--border); background: var(--panel-2); }
+.heading-actions .icon-btn:hover { border-color: var(--border-strong); background: var(--panel-3); color: var(--accent); }
+.heading-actions .icon-btn .icon { width: 12px; height: 12px; }
 .collapse-btn { width: 26px; height: 26px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text-3); }
 .collapse-btn:hover { border-color: var(--border-strong); background: var(--panel-3); color: var(--accent); }
 .collapse-btn .icon { width: 13px; height: 13px; }
@@ -465,16 +468,17 @@ a { color: var(--accent); }
 .panel-tab:hover { color: var(--text); background: var(--panel-2); }
 .panel-tab.active { color: var(--accent); background: var(--accent-soft); }
 .panel-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+#left-nodes { padding-bottom: 20px; }
 .panel-footer { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 9px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 10px; }
-.palette-jumps { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.palette-jumps { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; flex: 1; }
 .jump-chip {
   height: 21px;
-  padding: 0 6px;
+  padding: 0 5px;
   border: 1px solid var(--border);
   border-radius: 3px;
   background: transparent;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: 9px;
   white-space: nowrap;
 }
 .jump-chip:hover { border-color: var(--border-strong); background: var(--panel-2); color: var(--text); }
@@ -587,7 +591,7 @@ a { color: var(--accent); }
 .node {
   position: absolute;
   width: 248px;
-  height: 136px;
+  height: 168px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--node-bg);
@@ -619,6 +623,11 @@ a { color: var(--accent); }
 .node-type { margin-top: 1px; color: var(--text-3); font-family: var(--mono); font-size: 9px; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); margin-top: 5px; flex: 0 0 auto; }
 .node-desc { margin: 1px 12px 0; color: var(--text-3); font-size: 11px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.node-fields { margin: 5px 12px 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
+.node-field { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 10px; line-height: 1.5; }
+.node-field-label { flex: 0 0 auto; max-width: 78px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-field-label::after { content: ":"; margin-left: 1px; color: var(--border-strong); }
+.node-field-value { min-width: 0; color: var(--text-2); font-family: var(--mono); font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-meta { position: absolute; left: 12px; right: 12px; bottom: 9px; display: flex; align-items: center; gap: 5px; overflow: hidden; }
 .node-chip { max-width: 100%; padding: 1px 5px; border-radius: 3px; background: var(--panel-4); color: var(--text-3); font-family: var(--mono); font-size: 9px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node-badge { position: absolute; right: 10px; top: 10px; padding: 1px 5px; border-radius: 3px; background: var(--red-soft); color: var(--red); font-size: 9px; }

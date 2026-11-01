@@ -3,6 +3,7 @@
 import {
   NODE_H,
   NODE_W,
+  cardFields,
   catColor,
   categoryClass,
   edgePath,
@@ -129,11 +130,25 @@ export class Canvas {
     const desc = makeElement('div', 'node-desc', truncate(manifest.description || '尚无描述', 72));
     element.appendChild(desc);
 
-    const meta = makeElement('div', 'node-meta');
-    const chip = makeElement('span', 'node-chip', nodeSummary(manifest, node));
-    chip.title = chip.textContent;
-    meta.appendChild(chip);
-    element.appendChild(meta);
+    const fields = cardFields(manifest, node);
+    if (fields.length) {
+      const fieldList = makeElement('div', 'node-fields');
+      for (const field of fields) {
+        const row = makeElement('div', 'node-field');
+        const label = makeElement('span', 'node-field-label', field.label);
+        const value = makeElement('span', 'node-field-value', field.value);
+        value.title = `${field.label}：${field.value}`;
+        row.append(label, value);
+        fieldList.appendChild(row);
+      }
+      element.appendChild(fieldList);
+    } else {
+      const meta = makeElement('div', 'node-meta');
+      const chip = makeElement('span', 'node-chip', nodeSummary(manifest, node));
+      chip.title = chip.textContent;
+      meta.appendChild(chip);
+      element.appendChild(meta);
+    }
 
     if (manifest.missing) {
       const badge = makeElement('span', 'node-badge', '未安装');

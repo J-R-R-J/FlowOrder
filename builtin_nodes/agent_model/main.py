@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
+from pathlib import Path
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
@@ -53,6 +56,8 @@ class AgentModelNode(BaseNode):
     input_ports = [
         PortSpec("input", "any", "输入"),
         PortSpec("prompt", "string", "提示词"),
+        PortSpec("files", "any", "文件"),
+        PortSpec("history", "array", "对话历史"),
     ]
     output_ports = [
         PortSpec("text", "string", "文本"),
@@ -81,8 +86,8 @@ class AgentModelNode(BaseNode):
                 "format": "textarea",
                 "default": "{{input.text}}",
             },
-            "temperature": {"type": "number", "title": "温度", "default": 0.7},
-            "max_tokens": {"type": "integer", "title": "最大输出 Token", "default": 2048},
+            "temperature": {"type": "number", "title": "温度", "default": 0.7, "minimum": 0, "maximum": 2},
+            "max_tokens": {"type": "integer", "title": "最大输出 Token", "default": 2048, "minimum": 1, "maximum": 65536},
             "reasoning_effort": {
                 "type": "string",
                 "title": "思考强度",
@@ -95,7 +100,7 @@ class AgentModelNode(BaseNode):
                 "enum": ["text", "json"],
                 "default": "text",
             },
-            "use_history": {"type": "boolean", "title": "使用上游 messages 作为对话历史", "default": False},
+            "use_history": {"type": "boolean", "title": "使用上游 messages / history 作为对话历史", "default": False},
             "batch": {"type": "boolean", "title": "批量模式（逐项调用）", "default": False},
             "batch_field": {"type": "string", "title": "批量数组路径", "default": "items"},
             "timeout": {"type": "number", "title": "超时（秒）", "default": 120},
@@ -129,22 +134,24 @@ class AgentModelNode(BaseNode):
         prompt = render_template(raw_prompt, inputs)
         if not prompt.strip():
             prompt = _default_input(inputs).strip()
-        if not prompt:
+        attachments = self._attachments(inputs, services, context)
+        if not prompt and not attachments:
             raise ValueError("提示词为空：请填写用户提示词，或连接上游输出")
 
-        temperature = float(self.params.get("temperature", 0.7))
-        max_tokens = int(self.params.get("max_tokens") or config.agent.max_output_tokens)
+        temperature = max(0.0, min(2.0, float(self.params.get("temperature", 0.7))))
+        max_tokens = max(1, min(65536, int(self.params.get("max_tokens") or config.agent.max_output_tokens)))
         reasoning = str(self.params.get("reasoning_effort") or "auto")
         response_format = str(self.params.get("response_format") or "text")
         timeout = float(self.params.get("timeout") or config.network.request_timeout)
         batch = bool(self.params.get("batch", False))
         history = self._history(inputs) if self.params.get("use_history", False) else []
+        user_content, attachment_meta = self._user_content(prompt, attachments)
 
         if not batch:
             result = chat(
                 provider_id=provider_id,
                 model=model,
-                messages=self._messages(system_prompt, prompt, history),
+                messages=self._messages(system_prompt, user_content, history),
                 config=config,
                 store=secrets,
                 temperature=temperature,
@@ -157,7 +164,8 @@ class AgentModelNode(BaseNode):
             context.log(
                 "",
                 f"{provider.name} · {result['model']} → {result['elapsed_ms']} ms"
-                + (f"，{len(result['text'])} 字" if result["text"] else ""),
+                + (f"，{len(result['text'])} 字" if result["text"] else "")
+                + (f"，{len(attachment_meta)} 个附件" if attachment_meta else ""),
                 "info",
             )
             return {
@@ -168,6 +176,7 @@ class AgentModelNode(BaseNode):
                 "provider": result["provider"],
                 "model": result["model"],
                 "elapsed_ms": result["elapsed_ms"],
+                "attachments": attachment_meta,
             }
 
         raw_items = pick_path(inputs, str(self.params.get("batch_field") or "items"))
@@ -183,10 +192,11 @@ class AgentModelNode(BaseNode):
         for index, item in enumerate(raw_items):
             context.check_cancelled()
             item_prompt = render_template(str(self.params.get("prompt") or "{{item}}"), inputs, item)
+            item_content, _ = self._user_content(item_prompt, attachments)
             result = chat(
                 provider_id=provider_id,
                 model=model,
-                messages=self._messages(system_prompt, item_prompt, history),
+                messages=self._messages(system_prompt, item_content, history),
                 config=config,
                 store=secrets,
                 temperature=temperature,
@@ -212,14 +222,20 @@ class AgentModelNode(BaseNode):
             "count": len(results),
             "provider": provider_id,
             "model": model,
+            "attachments": attachment_meta,
         }
 
     @staticmethod
     def _history(inputs: dict[str, Any]) -> list[dict[str, Any]]:
-        raw = None
-        payload = inputs.get("input")
-        if isinstance(payload, dict):
-            raw = payload.get("messages")
+        raw = inputs.get("history")
+        if isinstance(raw, dict):
+            raw = raw.get("messages")
+        if isinstance(raw, list) and raw and isinstance(raw[0], list):
+            raw = [item for group in raw for item in group]
+        if raw is None:
+            payload = inputs.get("input")
+            if isinstance(payload, dict):
+                raw = payload.get("messages")
         if raw is None:
             raw = inputs.get("messages")
         if not isinstance(raw, list):
@@ -242,7 +258,7 @@ class AgentModelNode(BaseNode):
     @staticmethod
     def _messages(
         system_prompt: str,
-        prompt: str,
+        prompt: Any,
         history: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = [dict(item) for item in (history or [])]
@@ -251,6 +267,128 @@ class AgentModelNode(BaseNode):
                 messages[0] = {"role": "system", "content": system_prompt.strip()}
             else:
                 messages.insert(0, {"role": "system", "content": system_prompt.strip()})
-        if prompt.strip():
-            messages.append({"role": "user", "content": prompt.strip()})
+        if isinstance(prompt, str):
+            if prompt.strip():
+                messages.append({"role": "user", "content": prompt.strip()})
+        elif prompt:
+            messages.append({"role": "user", "content": prompt})
         return messages
+
+    @staticmethod
+    def _attachments(
+        inputs: dict[str, Any],
+        services: dict[str, Any],
+        context: Any,
+    ) -> list[dict[str, Any]]:
+        raw = inputs.get("files")
+        if raw is None:
+            payload = inputs.get("input")
+            if isinstance(payload, dict):
+                raw = payload.get("files") or payload.get("file")
+        if raw is None:
+            return []
+        refs = raw if isinstance(raw, list) else [raw]
+        paths = services.get("paths")
+        if paths is None:
+            raise RuntimeError("模型节点读取附件需要数据目录服务")
+        attachments: list[dict[str, Any]] = []
+        for ref in refs:
+            if isinstance(ref, dict) and isinstance(ref.get("file"), dict):
+                ref = ref["file"]
+            if not isinstance(ref, dict):
+                continue
+            raw_path = str(ref.get("path") or ref.get("absolute_path") or "").strip()
+            if not raw_path:
+                continue
+            path = Path(raw_path).expanduser()
+            if not path.is_absolute():
+                path = (paths.root / path).resolve()
+            if not path.exists() or not path.is_file():
+                context.log("", f"附件不存在：{path}", "warning")
+                continue
+            size = path.stat().st_size
+            if size > 25 * 1024 * 1024:
+                context.log("", f"附件过大，已跳过：{path.name}（{size} 字节）", "warning")
+                continue
+            mime = str(ref.get("mime") or mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+            is_text = bool(ref.get("is_text")) or mime.startswith("text/") or mime in {
+                "application/json", "application/xml", "application/javascript",
+            }
+            if mime.startswith("image/"):
+                data = base64.b64encode(path.read_bytes()).decode("ascii")
+                attachments.append(
+                    {
+                        "name": path.name,
+                        "mime": mime,
+                        "size": size,
+                        "kind": "image",
+                        "url": f"data:{mime};base64,{data}",
+                    }
+                )
+            elif is_text:
+                text = path.read_text(encoding="utf-8", errors="replace")
+                if len(text) > 200_000:
+                    text = text[:200_000] + "\n…（附件文本已截断）"
+                attachments.append(
+                    {
+                        "name": path.name,
+                        "mime": mime,
+                        "size": size,
+                        "kind": "text",
+                        "text": text,
+                    }
+                )
+            else:
+                attachments.append(
+                    {
+                        "name": path.name,
+                        "mime": mime,
+                        "size": size,
+                        "kind": "binary",
+                    }
+                )
+        return attachments
+
+    @staticmethod
+    def _user_content(
+        prompt: str,
+        attachments: list[dict[str, Any]],
+    ) -> tuple[Any, list[dict[str, Any]]]:
+        if not attachments:
+            return prompt, []
+        meta: list[dict[str, Any]] = []
+        text_blocks: list[str] = []
+        image_parts: list[dict[str, Any]] = []
+        for attachment in attachments:
+            meta.append(
+                {
+                    "name": attachment.get("name"),
+                    "mime": attachment.get("mime"),
+                    "size": attachment.get("size"),
+                    "kind": attachment.get("kind"),
+                }
+            )
+            if attachment["kind"] == "text":
+                text_blocks.append(
+                    f"\\n\\n--- 文件：{attachment['name']} ---\\n{attachment['text']}"
+                )
+            elif attachment["kind"] == "binary":
+                text_blocks.append(
+                    f"\\n\\n[附件：{attachment['name']}（{attachment['mime']}，"
+                    f"{attachment['size']} 字节）无法内联为文本或图片]"
+                )
+            elif attachment["kind"] == "image":
+                image_parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": attachment["url"]},
+                    }
+                )
+        combined = prompt + "".join(text_blocks)
+        if not image_parts:
+            return combined, meta
+        content: list[dict[str, Any]] = []
+        if combined.strip():
+            content.append({"type": "text", "text": combined})
+        content.extend(image_parts)
+        return content, meta

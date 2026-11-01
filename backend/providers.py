@@ -227,8 +227,8 @@ def build_payload(
         "messages": messages,
         "stream": False,
     }
-    if max_tokens:
-        payload["max_tokens"] = int(max_tokens)
+    if max_tokens is not None:
+        payload["max_tokens"] = max(1, min(65536, int(max_tokens)))
     if temperature is not None and not (provider.id == "deepseek" and "reasoner" in model.lower()):
         payload["temperature"] = max(0.0, min(2.0, float(temperature)))
     _apply_reasoning(provider, model, payload, reasoning_effort)

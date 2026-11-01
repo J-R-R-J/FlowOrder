@@ -1,0 +1,56 @@
+{
+  "id": "broadcast_receive",
+  "name": "接收广播",
+  "description": "监听一个具名广播并触发下游；接收端独立冷却，冷却期数据包直接丢弃，不排队。",
+  "category": "数据",
+  "icon": "📥",
+  "version": "0.4.0",
+  "entry": "main.py",
+  "entry_class": "BroadcastReceiveNode",
+  "input_ports": [],
+  "output_ports": [
+    {"name": "data", "type": "any", "label": "广播内容"},
+    {"name": "packets", "type": "array", "label": "数据包"},
+    {"name": "count", "type": "integer", "label": "接收数量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "title": "绑定广播名称",
+        "description": "一个接收端只监听一个发送端名称；多个接收端可以监听同一个名称。",
+        "default": "main"
+      },
+      "mode": {
+        "type": "string",
+        "title": "接收方式",
+        "enum": ["collect", "first"],
+        "description": "collect 收集本次发送窗口内的数据包；first 收到第一个立即触发。",
+        "default": "collect"
+      },
+      "timeout": {
+        "type": "number",
+        "title": "最长等待（秒）",
+        "description": "发送端结束后会立即收尾；没有发送端时最多等待这么久。",
+        "default": 15,
+        "minimum": 0.5,
+        "maximum": 300
+      },
+      "max_packets": {
+        "type": "integer",
+        "title": "最多接收包数",
+        "default": 50,
+        "minimum": 1,
+        "maximum": 500
+      },
+      "require": {
+        "type": "boolean",
+        "title": "未收到广播时失败",
+        "description": "关闭时未收到广播会跳过下游，而不是让运行失败。",
+        "default": false
+      }
+    },
+    "required": ["name"]
+  }
+}

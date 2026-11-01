@@ -14,6 +14,19 @@ _LOCK = threading.RLock()
 _SAFE = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+")
 
 
+def _input_text(inputs: dict[str, Any]) -> str:
+    value = inputs.get("input")
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in ("text", "content", "message", "result"):
+            if key in value and value[key] is not None:
+                return str(value[key])
+    if value is None:
+        return ""
+    return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
+
+
 def _session_path(root: Path, session: str) -> Path:
     name = _SAFE.sub("_", str(session or "default")).strip(" .")[:80] or "default"
     folder = root / "memory"
@@ -25,10 +38,13 @@ def _session_path(root: Path, session: str) -> Path:
 class AgentMemoryNode(BaseNode):
     type_name = "agent_memory"
     display_name = "会话记忆"
-    description = "把多轮消息持久化到数据目录，支持读取、追加、替换与清空。"
+    description = "把多轮消息持久化到数据目录，支持读取、追加、成对追加、替换与清空。"
     category = "AI 模型"
     icon = "◫"
-    input_ports = [PortSpec("input", "any", "输入")]
+    input_ports = [
+        PortSpec("input", "any", "输入"),
+        PortSpec("question", "any", "用户问题"),
+    ]
     output_ports = [
         PortSpec("messages", "array", "消息"),
         PortSpec("text", "string", "最后一条"),
@@ -38,9 +54,11 @@ class AgentMemoryNode(BaseNode):
         "type": "object",
         "properties": {
             "session": {"type": "string", "title": "会话名", "default": "default"},
-            "mode": {"type": "string", "title": "操作", "enum": ["read", "append", "replace", "clear"], "default": "read"},
+            "mode": {"type": "string", "title": "操作", "enum": ["read", "append", "append_exchange", "replace", "clear"], "default": "read"},
             "role": {"type": "string", "title": "追加角色", "enum": ["user", "assistant", "system"], "default": "user"},
             "content": {"type": "string", "title": "追加内容", "format": "textarea", "default": "{{input.text}}"},
+            "user_content": {"type": "string", "title": "用户消息模板", "format": "textarea", "default": "{{question}}"},
+            "assistant_content": {"type": "string", "title": "助手消息模板", "format": "textarea", "default": "{{input.text}}"},
             "max_messages": {"type": "integer", "title": "最多保留消息", "default": 30},
         },
         "required": ["session"],
@@ -76,12 +94,28 @@ class AgentMemoryNode(BaseNode):
                 messages = [{"role": str(self.params.get("role") or "user"), "content": content}] if content else []
             elif mode == "append":
                 content = render_template(str(self.params.get("content") or ""), inputs).strip()
-                if not content:
-                    payload = inputs.get("input")
-                    content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-                messages.append({"role": str(self.params.get("role") or "user"), "content": content})
+                if not content or ("{{" in str(self.params.get("content") or "") and content == str(self.params.get("content") or "").strip()):
+                    content = _input_text(inputs)
+                if content:
+                    messages.append({"role": str(self.params.get("role") or "user"), "content": content})
+            elif mode == "append_exchange":
+                user_template = str(self.params.get("user_content") or "{{question}}")
+                user = render_template(user_template, inputs).strip()
+                if user == user_template.strip() and "{{" in user_template:
+                    question = inputs.get("question")
+                    user = question if isinstance(question, str) else _input_text({"input": question})
+                assistant_template = str(
+                    self.params.get("assistant_content") or "{{input.text}}"
+                )
+                assistant = render_template(assistant_template, inputs).strip()
+                if assistant == assistant_template.strip() and "{{" in assistant_template:
+                    assistant = _input_text(inputs)
+                if user:
+                    messages.append({"role": "user", "content": user})
+                if assistant:
+                    messages.append({"role": "assistant", "content": assistant})
             messages = messages[-limit:]
-            if mode in {"append", "replace", "clear"}:
+            if mode in {"append", "append_exchange", "replace", "clear"}:
                 atomic_write_json(path, {"session": path.stem, "messages": messages})
         last = messages[-1]["content"] if messages else ""
         context.log("", f"会话记忆 {path.stem}：{mode}，{len(messages)} 条", "info")

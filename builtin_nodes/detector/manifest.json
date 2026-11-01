@@ -1,0 +1,40 @@
+{
+  "id": "detector",
+  "name": "侦测器",
+  "description": "一对一侦测指定节点是否工作，输出 working、status 与 detail；可在目标未结束时等待。",
+  "category": "工具",
+  "icon": "◉",
+  "version": "0.4.0",
+  "entry": "main.py",
+  "entry_class": "DetectorNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "触发 / 输入"}],
+  "output_ports": [
+    {"name": "working", "type": "boolean", "label": "是否工作"},
+    {"name": "status", "type": "string", "label": "节点状态"},
+    {"name": "detail", "type": "dict", "label": "详情"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "string",
+        "title": "侦测目标",
+        "description": "填写节点 ID 或显示名称；留空则侦测直接上游节点。",
+        "default": ""
+      },
+      "wait": {
+        "type": "boolean",
+        "title": "等待目标结束",
+        "description": "目标尚未结束时最多等待 timeout 秒；不要指向自己的下游节点。",
+        "default": true
+      },
+      "timeout": {"type": "number", "title": "等待上限（秒）", "default": 10, "minimum": 0.5, "maximum": 120},
+      "expected": {
+        "type": "string",
+        "title": "判定为工作的状态",
+        "enum": ["success", "not_failed", "running"],
+        "default": "success"
+      }
+    }
+  }
+}

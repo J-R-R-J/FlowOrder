@@ -23,6 +23,7 @@ class FileUploadNode(BaseNode):
     icon = "⇧"
     input_ports = [PortSpec("input", "any", "输入")]
     output_ports = [
+        PortSpec("file", "dict", "文件引用"),
         PortSpec("text", "string", "文本"),
         PortSpec("base64", "string", "Base64"),
         PortSpec("meta", "dict", "元信息"),
@@ -75,5 +76,23 @@ class FileUploadNode(BaseNode):
             "suffix": suffix,
             "is_text": is_text,
         }
+        file_ref = {
+            "name": path.name,
+            "path": str(path),
+            "relative_path": self._relative_path(paths, path),
+            "size": size,
+            "mime": mime,
+            "suffix": suffix,
+            "is_text": is_text,
+            "mode": mode,
+        }
+        meta["file"] = file_ref
         context.log("", f"读取文件 {path.name}（{size} 字节，{mode}）", "info")
-        return {"text": text, "base64": encoded, "meta": meta}
+        return {"file": file_ref, "text": text, "base64": encoded, "meta": meta}
+
+    @staticmethod
+    def _relative_path(paths: Any, path: Any) -> str:
+        try:
+            return path.relative_to(paths.root).as_posix()
+        except (AttributeError, ValueError):
+            return str(path)

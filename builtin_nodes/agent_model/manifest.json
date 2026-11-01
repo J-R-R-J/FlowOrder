@@ -9,7 +9,9 @@
   "entry_class": "AgentModelNode",
   "input_ports": [
     {"name": "input", "type": "any", "label": "输入"},
-    {"name": "prompt", "type": "string", "label": "提示词"}
+    {"name": "prompt", "type": "string", "label": "提示词"},
+    {"name": "files", "type": "any", "label": "文件"},
+    {"name": "history", "type": "array", "label": "对话历史"}
   ],
   "output_ports": [
     {"name": "text", "type": "string", "label": "文本"},
@@ -52,7 +54,7 @@
         "enum": ["text", "json"],
         "default": "text"
       },
-      "use_history": {"type": "boolean", "title": "使用上游 messages 作为对话历史", "default": false},
+      "use_history": {"type": "boolean", "title": "使用上游 messages / history 作为对话历史", "default": false},
       "batch": {"type": "boolean", "title": "批量模式（逐项调用）", "default": false},
       "batch_field": {"type": "string", "title": "批量数组路径", "default": "items"},
       "timeout": {"type": "number", "title": "超时（秒）", "default": 120, "minimum": 5, "maximum": 600}

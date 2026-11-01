@@ -92,7 +92,8 @@ export class Panels {
     this.modalRoot = document.getElementById('modal-root');
     this.toastContainer = document.getElementById('toast-container');
     this.jumpRoot = document.getElementById('palette-jumps');
-    this.collapsedCategories = new Set(this.readJson('floworder.palette.collapsed', []));
+    // v2：旧版本可能把全部分类折叠后持久化，导致节点库看起来只剩分类标题。
+    this.collapsedCategories = new Set(this.readJson('floworder.palette.collapsed.v2', []));
     this.panelState = { left: false, right: false, ...this.readJson('floworder.panels', {}) };
     this.bind();
     this.subscribe();
@@ -199,6 +200,11 @@ export class Panels {
     document.getElementById('btn-reload-plugins')?.addEventListener('click', () => {
       this.options.onReloadPlugins?.();
     });
+    document.getElementById('btn-expand-palette')?.addEventListener('click', () => {
+      this.collapsedCategories.clear();
+      this.writeJson('floworder.palette.collapsed.v2', []);
+      this.renderPalette();
+    });
 
     this.inspector.addEventListener('click', (event) => {
       const action = event.target.closest('[data-action]');
@@ -295,7 +301,7 @@ export class Panels {
       if (this.paletteSearch) this.paletteSearch.value = '';
     }
     this.collapsedCategories.delete(category);
-    this.writeJson('floworder.palette.collapsed', [...this.collapsedCategories]);
+    this.writeJson('floworder.palette.collapsed.v2', [...this.collapsedCategories]);
     this.renderPalette();
     requestAnimationFrame(() => {
       const card = this.palette?.querySelector(`[data-palette-category="${CSS.escape(category)}"]`);
@@ -314,7 +320,7 @@ export class Panels {
   toggleCategory(category) {
     if (this.collapsedCategories.has(category)) this.collapsedCategories.delete(category);
     else this.collapsedCategories.add(category);
-    this.writeJson('floworder.palette.collapsed', [...this.collapsedCategories]);
+    this.writeJson('floworder.palette.collapsed.v2', [...this.collapsedCategories]);
     this.renderPalette();
   }
 
@@ -575,13 +581,26 @@ export class Panels {
     const paramsSection = el('div', 'inspector-section');
     paramsSection.appendChild(el('h3', '', '参数'));
     const form = el('div');
-    this.buildSchemaForm(form, node, manifest);
-    if (node.type === 'agent_model') {
+    const skip = node.type === 'detector' ? new Set(['target']) : new Set();
+    this.buildSchemaForm(form, node, manifest, skip);
+    if (node.type === 'detector') {
+      form.appendChild(this.buildDetectorTargetControl(node));
+    }
+    if (node.type === 'agent_model' || node.type === 'intent') {
       const keyRow = el('div', 'settings-actions');
       keyRow.appendChild(
         button('配置模型密钥', 'btn small subtle', () => this.options.onOpenSettings?.('providers')),
       );
       form.appendChild(keyRow);
+    }
+    if (node.type === 'agent_model') {
+      form.appendChild(
+        el(
+          'div',
+          'field-desc',
+          '把文件节点的「文件引用」连到模型节点的「文件」端口：文本会内联进提示词，图片会按多模态图片发送。',
+        ),
+      );
     }
     if (node.type === 'file_upload') {
       form.appendChild(this.buildFileUploadControl(node));
@@ -609,11 +628,11 @@ export class Panels {
     this.inspector.replaceChildren(fragment);
   }
 
-  buildSchemaForm(container, node, manifest) {
+  buildSchemaForm(container, node, manifest, skip = new Set()) {
     const schema = manifest.params_schema || {};
     const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
     const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-    const entries = Object.entries(properties);
+    const entries = Object.entries(properties).filter(([key]) => !skip.has(key));
     if (!entries.length) {
       container.appendChild(el('div', 'empty-note', '这个节点没有可配置的参数。'));
       return;
@@ -634,13 +653,53 @@ export class Panels {
     }
   }
 
+  buildDetectorTargetControl(node) {
+    const field = el('div', 'field');
+    field.appendChild(el('label', '', '侦测目标（一对一）'));
+    const select = el('select');
+    const auto = el('option', '', '直接上游节点');
+    auto.value = '';
+    select.appendChild(auto);
+    for (const candidate of this.store.state.nodes || []) {
+      if (candidate.id === node.id) continue;
+      const option = el('option', '', `${candidate.label || candidate.id} · ${candidate.id}`);
+      option.value = candidate.id;
+      select.appendChild(option);
+    }
+    const current = String(node.params?.target || '');
+    if (current && ![...select.options].some((option) => option.value === current)) {
+      const stale = el('option', '', `已删除 / 未知节点 · ${current}`);
+      stale.value = current;
+      select.appendChild(stale);
+    }
+    select.value = current;
+    select.addEventListener('change', () => {
+      this.store.beginEdit();
+      node.params = { ...(node.params || {}), target: select.value };
+      this.store.setNodeParams(node.id, node.params);
+      this.store.commitEdit();
+      this.store.emit('graph');
+    });
+    field.appendChild(select);
+    field.appendChild(
+      el('div', 'field-desc', '每个侦测器只检查一个节点；留空时检查与它直接相连的上游节点。'),
+    );
+    return field;
+  }
+
   buildFileUploadControl(node) {
     const wrap = el('div', 'settings-actions');
     const inputFile = el('input');
     inputFile.type = 'file';
     inputFile.hidden = true;
     const choose = button('选择文件并上传', 'btn small primary', () => inputFile.click());
-    const note = el('span', 'settings-note', node.params?.path ? `当前：${node.params.path}` : '文件会保存到数据目录 uploads/，并把相对路径写入节点参数。');
+    const note = el(
+      'span',
+      'settings-note',
+      node.params?.path
+        ? `当前：${node.params.path}。把「文件引用」连到模型「文件」端口即可随提示词发送。`
+        : '文件会保存到数据目录 uploads/，并把相对路径写入节点参数；上传后可连到模型「文件」端口。',
+    );
     inputFile.addEventListener('change', async () => {
       const file = inputFile.files?.[0];
       inputFile.value = '';
@@ -696,6 +755,7 @@ export class Panels {
         if (!this.store.editingSnapshot) this.store.beginEdit();
         text.textContent = input.checked ? '开启' : '关闭';
         setValue(input.checked, { commit: true });
+        this.store.emit('graph');
       });
       wrap.append(input, text);
       return { element: wrap };
@@ -714,6 +774,7 @@ export class Panels {
       select.addEventListener('change', () => {
         this.store.beginEdit();
         setValue(select.value, { commit: true });
+        this.store.emit('graph');
       });
       return { element: select };
     }
@@ -730,7 +791,10 @@ export class Panels {
       textarea.spellcheck = false;
       textarea.addEventListener('focus', () => this.store.beginEdit());
       textarea.addEventListener('input', () => setValue(textarea.value));
-      textarea.addEventListener('change', () => this.store.commitEdit());
+      textarea.addEventListener('change', () => {
+        this.store.commitEdit();
+        this.store.emit('graph');
+      });
       return { element: textarea };
     }
     if (isJson) {
@@ -752,15 +816,20 @@ export class Panels {
         }
       });
       textarea.addEventListener('change', () => {
-        if (!textarea.classList.contains('invalid')) this.store.commitEdit();
+        if (!textarea.classList.contains('invalid')) {
+          this.store.commitEdit();
+          this.store.emit('graph');
+        }
       });
       return { element: textarea, error };
     }
     if (type === 'integer' || type === 'number') {
       const input = el('input');
       input.type = 'number';
-      if (spec.minimum !== undefined) input.min = String(spec.minimum);
-      if (spec.maximum !== undefined) input.max = String(spec.maximum);
+      const minimum = spec.minimum !== undefined ? Number(spec.minimum) : null;
+      const maximum = spec.maximum !== undefined ? Number(spec.maximum) : null;
+      if (minimum !== null) input.min = String(minimum);
+      if (maximum !== null) input.max = String(maximum);
       input.step = type === 'integer' ? '1' : 'any';
       input.value = value === null || value === undefined ? '' : String(value);
       input.addEventListener('focus', () => this.store.beginEdit());
@@ -768,7 +837,21 @@ export class Panels {
         const next = input.value === '' ? null : type === 'integer' ? parseInt(input.value, 10) : parseFloat(input.value);
         if (next === null || Number.isFinite(next)) setValue(next);
       });
-      input.addEventListener('change', () => this.store.commitEdit());
+      input.addEventListener('change', () => {
+        let next = input.value === '' ? null : type === 'integer' ? parseInt(input.value, 10) : parseFloat(input.value);
+        if (next !== null && Number.isFinite(next)) {
+          if (minimum !== null && next < minimum) next = minimum;
+          if (maximum !== null && next > maximum) next = maximum;
+          if (type === 'integer') next = Math.round(next);
+          input.value = String(next);
+          setValue(next);
+        } else if (next !== null) {
+          // “-”/“1e”等非有限输入不写回参数，恢复当前有效值。
+          input.value = value === null || value === undefined ? '' : String(value);
+        }
+        this.store.commitEdit();
+        this.store.emit('graph');
+      });
       return { element: input };
     }
     const input = el('input');
@@ -777,7 +860,10 @@ export class Panels {
     if (isRequired) input.required = true;
     input.addEventListener('focus', () => this.store.beginEdit());
     input.addEventListener('input', () => setValue(input.value));
-    input.addEventListener('change', () => this.store.commitEdit());
+    input.addEventListener('change', () => {
+      this.store.commitEdit();
+      this.store.emit('graph');
+    });
     return { element: input };
   }
 

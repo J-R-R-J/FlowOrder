@@ -1,7 +1,7 @@
 /* 数据模型与纯函数：节点尺寸、模板规范化、DAG 工具、格式化。 */
 
 export const NODE_W = 248;
-export const NODE_H = 136;
+export const NODE_H = 168;
 export const HEADER_H = 48;
 export const CATEGORIES = ['AI 模型', '基础', '逻辑', '文件', '网络', '触发', '数据', '知识', '工具', '其他'];
 
@@ -89,6 +89,23 @@ export function truncate(text, limit = 120) {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
 }
 
+export function clampNumericParams(manifest, params) {
+  const properties = manifest?.params_schema?.properties;
+  if (!properties || typeof properties !== 'object') return { ...(params || {}) };
+  const next = { ...(params || {}) };
+  for (const [key, spec] of Object.entries(properties)) {
+    if (!spec || (spec.type !== 'integer' && spec.type !== 'number')) continue;
+    if (next[key] === '' || next[key] === null || next[key] === undefined) continue;
+    let value = Number(next[key]);
+    if (!Number.isFinite(value)) continue;
+    if (spec.minimum !== undefined) value = Math.max(Number(spec.minimum), value);
+    if (spec.maximum !== undefined) value = Math.min(Number(spec.maximum), value);
+    if (spec.type === 'integer') value = Math.round(value);
+    next[key] = value;
+  }
+  return next;
+}
+
 export function defaultParams(manifest) {
   const schema = manifest?.params_schema;
   const params = {};
@@ -127,12 +144,125 @@ export function portY(index, count) {
   return top + (index * (bottom - top)) / (count - 1);
 }
 
+const CARD_PRIORITY = {
+  agent_model: ['model', 'temperature', 'max_tokens'],
+  agent_memory: ['session', 'mode', 'max_messages'],
+  prompt_template: ['role', 'template'],
+  intent: ['model', 'categories', 'temperature'],
+  detector: ['target', 'wait', 'timeout'],
+  broadcast_send: ['name', 'duration', 'split'],
+  broadcast_receive: ['name', 'mode', 'timeout'],
+  funnel: ['mode', 'entries', 'inherit_fields'],
+  file_upload: ['path', 'mode', 'max_mb'],
+  file_output: ['path', 'append'],
+  code: ['language', 'timeout'],
+  http_request: ['method', 'url'],
+  sqlite: ['database', 'operation'],
+  knowledge_search: ['collection', 'top_k'],
+  knowledge_write: ['collection', 'title'],
+  text: ['operation', 'pattern'],
+  switch: ['field', 'cases'],
+  if_else: ['field', 'operator', 'value'],
+  loop: ['mode', 'max_items'],
+  flow_state: ['mode', 'key'],
+  delay: ['seconds'],
+  log: ['level', 'message'],
+  reply: ['format', 'message'],
+  start: ['payload'],
+  end: ['keep_input', 'outputs'],
+  schedule_trigger: ['mode', 'time'],
+  process_trigger: ['process_name', 'mode'],
+  window_trigger: ['title_contains'],
+  network_check: ['host'],
+  merge: ['mode', 'include_source_key'],
+  json_extract: ['path'],
+  filter: ['field', 'operator'],
+};
+
+const SECRET_KEY = /api[_-]?key|secret|password|passwd|authorization|access[_-]?token|auth[_-]?token/i;
+
+function isSecretKey(key) {
+  const text = String(key || '');
+  if (/max[_-]?(output[_-]?)?tokens?/i.test(text)) return false;
+  return SECRET_KEY.test(text);
+}
+const CARD_SKIP = new Set([
+  'provider',
+  'system_prompt',
+  'prompt',
+  'content',
+  'body',
+  'headers',
+  'metadata',
+  'outputs',
+  'variables',
+]);
+
+function safeJson(text, fallback) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+
+function compactValue(value, key) {
+  if (value === undefined || value === null || value === '') return '—';
+  if (isSecretKey(key)) return '已保存';
+  if (typeof value === 'boolean') return value ? '开' : '关';
+  if (typeof value === 'number') return String(value);
+  if (Array.isArray(value)) return `${value.length} 项`;
+  if (typeof value === 'object') return `${Object.keys(value).length} 字段`;
+  const text = String(value).replace(/\s+/g, ' ').trim();
+  if (/^\[[\s\S]*\]$/.test(text)) {
+    const parsed = safeJson(text, null);
+    if (Array.isArray(parsed)) return `${parsed.length} 项`;
+  }
+  return truncate(text, 26);
+}
+
+export function cardFields(manifest, node) {
+  if (!manifest || manifest.missing) return [];
+  const properties = manifest.params_schema?.properties;
+  if (!properties || typeof properties !== 'object') return [];
+  const params = node?.params || {};
+  const priority = Array.isArray(manifest.card_fields)
+    ? manifest.card_fields
+    : CARD_PRIORITY[manifest.id] || [];
+  const keys = [];
+  for (const key of priority) {
+    if (properties[key] && !keys.includes(key)) keys.push(key);
+  }
+  for (const key of Object.keys(properties)) {
+    if (keys.length >= 3) break;
+    if (keys.includes(key) || CARD_SKIP.has(key) || isSecretKey(key)) continue;
+    keys.push(key);
+  }
+  return keys.slice(0, 3).map((key) => {
+    const spec = properties[key] || {};
+    const raw = params[key] !== undefined ? params[key] : spec.default;
+    return {
+      key,
+      label: spec.title || key,
+      value: compactValue(raw, key),
+    };
+  });
+}
+
 export function nodeSummary(manifest, node) {
   const params = node?.params || {};
   if (!manifest || manifest.missing) return '待安装插件';
   switch (manifest.id) {
     case 'agent_model':
       return `${params.provider || 'deepseek'} · ${params.model || '默认模型'}${params.reasoning_effort && params.reasoning_effort !== 'auto' ? ` · ${params.reasoning_effort}` : ''}`;
+    case 'detector':
+      return `侦测 · ${params.target || '直接上游'}`;
+    case 'broadcast_send':
+      return `${params.name || 'main'} · ${params.duration || 0}s`;
+    case 'broadcast_receive':
+      return `监听 · ${params.name || 'main'}`;
+    case 'funnel':
+      return `${params.mode === 'sequential' ? '顺序' : '并发'} · ${Array.isArray(safeJson(params.entries, [])) ? safeJson(params.entries, []).length : 0} 条`;
     case 'schedule_trigger':
       return params.mode === 'interval'
         ? `每 ${params.interval_minutes || 30} 分钟`
@@ -234,7 +364,7 @@ export function autoLayout(nodes, edges) {
     layer.forEach((id, index) => {
       positions.set(id, {
         x: 90 + layerIndex * 330,
-        y: 110 + offset + index * 188,
+        y: 110 + offset + index * 218,
       });
     });
   });

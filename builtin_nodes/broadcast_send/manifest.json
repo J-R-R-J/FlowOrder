@@ -1,0 +1,57 @@
+{
+  "id": "broadcast_send",
+  "name": "发送广播",
+  "description": "把上游数据或 true 信号发送到具名广播频道；只有输入端口，没有输出端口，发送端无冷却。",
+  "category": "数据",
+  "icon": "📡",
+  "version": "0.4.0",
+  "entry": "main.py",
+  "entry_class": "BroadcastSendNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "title": "广播名称",
+        "description": "接收端必须绑定同一个名称；不同发送端请使用不同名称。",
+        "default": "main"
+      },
+      "data_path": {
+        "type": "string",
+        "title": "广播内容路径",
+        "description": "留空发送整个输入；例如 payload 或 input.text。",
+        "default": ""
+      },
+      "content": {
+        "type": "string",
+        "title": "内容模板（可选）",
+        "description": "填写后优先于广播内容路径，支持 {{input.text}}。",
+        "format": "textarea",
+        "default": ""
+      },
+      "duration": {
+        "type": "number",
+        "title": "顺延时长（秒）",
+        "description": "接收端首次触发后的独立冷却时长；0 表示瞬时广播。",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 3600
+      },
+      "duration_field": {
+        "type": "string",
+        "title": "动态时长路径",
+        "description": "从上游取数值覆盖顺延时长，例如 payload.seconds；空值回退到 0 秒。",
+        "default": ""
+      },
+      "split": {
+        "type": "boolean",
+        "title": "数组拆分为多个数据包",
+        "description": "开启后上游数组的每一项按顺序发送，发送端没有冷却。",
+        "default": false
+      }
+    },
+    "required": ["name"]
+  }
+}

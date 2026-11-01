@@ -107,6 +107,11 @@ class WorkflowExecutor:
             run_state=state,
             services=self.services,
         )
+        ctx.node_defs = nodes
+        ctx.node_labels = {
+            node_id: str(node.get("label") or node["type"])
+            for node_id, node in nodes.items()
+        }
         ctx.emit_run(
             status="running",
             started_at=state.started_at,
@@ -144,7 +149,20 @@ class WorkflowExecutor:
         active_ports: dict[str, set[str] | None] = {}
         active_edges: set[str] = set()
         aborted = False
-        workers = max(1, min(self.config.node_workers, len(nodes) or 1))
+        sender_ids = {
+            node_id
+            for node_id, node in nodes.items()
+            if getattr(self.registry.get(node["type"]), "broadcast_sender", False)
+        }
+        # 广播接收端会阻塞等待发送端；线程池上限按接收端数量增加，
+        # 避免接收端等待时饿死发送端。普通节点仍以 node_workers 为基准。
+        base_workers = max(1, min(self.config.node_workers, len(nodes) or 1))
+        deferred_count = sum(
+            1
+            for node in nodes.values()
+            if getattr(self.registry.get(node["type"]), "deferred_start", False)
+        )
+        workers = max(1, min(32, base_workers + deferred_count))
         pool = ThreadPoolExecutor(
             max_workers=min(workers + 1, max(2, len(nodes) + 1)),
             thread_name_prefix=f"flow-{state.run_id[:6]}",
@@ -271,6 +289,12 @@ class WorkflowExecutor:
                             aborted = True
                             state.cancel_event.set()
 
+                # 所有发送端都已结束时，关闭频道，让仍等待的接收端立即收尾。
+                if sender_ids and all(
+                    statuses[sender_id] in terminal_states for sender_id in sender_ids
+                ):
+                    ctx.broadcast_bus.close_all()
+
                 if state.cancel_event.is_set():
                     aborted = aborted or bool(failed_nodes)
                     break
@@ -336,6 +360,7 @@ class WorkflowExecutor:
             log.exception("执行器异常")
             return self._fail(state, f"{type(exc).__name__}: {exc}")
         finally:
+            ctx.broadcast_bus.close_all()
             pool.shutdown(wait=False, cancel_futures=True)
 
     # ------------------------------------------------------------------
@@ -358,7 +383,19 @@ class WorkflowExecutor:
             inputs[source] = output
             source_port = edge.get("source_port")
             if source_port and isinstance(output, dict) and source_port in output:
-                inputs[str(source_port)] = output[source_port]
+                value = output[source_port]
+                target_port = str(edge.get("target_port") or source_port)
+                # 文件/历史这类端口允许一条边连一个对象；同一端口有多条边时
+                # 聚合成数组，模型节点就能一次收到多个附件。
+                if target_port in {"files", "history"} and target_port in inputs:
+                    current = inputs[target_port]
+                    if isinstance(current, list):
+                        current.append(value)
+                    else:
+                        inputs[target_port] = [current, value]
+                else:
+                    inputs[target_port] = value
+                inputs[str(source_port)] = value
         if len(edges) == 1:
             inputs["input"] = ctx.node_outputs.get(edges[0]["source"], {})
         return inputs
@@ -375,6 +412,9 @@ class WorkflowExecutor:
         try:
             params = _interpolate(node.get("params") or {}, ctx.variables)
             instance = cls(**params)
+            # 节点实例只服务本次调用；把节点 ID 放在实例上，避免并发线程
+            # 共享 context 时互相覆盖。侦测器用它排除“侦测自己”。
+            instance._flow_node_id = node["id"]
             ctx.check_cancelled()
             if self.config.node_timeout > 0:
                 box: dict[str, Any] = {}

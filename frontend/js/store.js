@@ -2,6 +2,7 @@
 
 import {
   autoLayout,
+  clampNumericParams,
   clone,
   defaultParams,
   normalizeTemplate,
@@ -127,6 +128,9 @@ export class Store {
       description: template.description,
       variables: template.variables,
     };
+    for (const node of template.nodes) {
+      node.params = clampNumericParams(this.manifestFor(node.type), node.params);
+    }
     this.state.nodes = template.nodes;
     this.state.edges = template.edges;
     this.state.selection = { nodeId: null, edgeId: null };
@@ -277,7 +281,7 @@ export class Store {
   setNodeParams(id, params) {
     const node = this.nodeById(id);
     if (!node) return;
-    node.params = params;
+    node.params = clampNumericParams(this.manifestFor(node.type), params);
     this.markDirty();
   }
 

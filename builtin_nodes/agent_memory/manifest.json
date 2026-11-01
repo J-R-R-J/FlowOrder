@@ -1,13 +1,16 @@
 {
   "id": "agent_memory",
   "name": "会话记忆",
-  "description": "把多轮消息持久化到数据目录 memory/，可在模型调用前读取、调用后追加，形成跨运行上下文。",
+  "description": "把多轮消息持久化到数据目录 memory/；可读取、追加、成对追加用户+助手消息、替换或清空，形成跨运行上下文。",
   "category": "AI 模型",
   "icon": "◫",
   "version": "0.2.0",
   "entry": "main.py",
   "entry_class": "AgentMemoryNode",
-  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"},
+    {"name": "question", "type": "any", "label": "用户问题"}
+  ],
   "output_ports": [
     {"name": "messages", "type": "array", "label": "消息"},
     {"name": "text", "type": "string", "label": "最后一条"},
@@ -20,7 +23,7 @@
       "mode": {
         "type": "string",
         "title": "操作",
-        "enum": ["read", "append", "replace", "clear"],
+        "enum": ["read", "append", "append_exchange", "replace", "clear"],
         "default": "read"
       },
       "role": {
@@ -32,6 +35,18 @@
       "content": {
         "type": "string",
         "title": "追加内容（空则取输入 text）",
+        "format": "textarea",
+        "default": "{{input.text}}"
+      },
+      "user_content": {
+        "type": "string",
+        "title": "用户消息模板（成对追加）",
+        "format": "textarea",
+        "default": "{{question}}"
+      },
+      "assistant_content": {
+        "type": "string",
+        "title": "助手消息模板（成对追加）",
         "format": "textarea",
         "default": "{{input.text}}"
       },

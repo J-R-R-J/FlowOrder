@@ -2,7 +2,7 @@
 
 一个**只在本机回环地址运行**的 Agent 工作流桌面工具：pywebview 开原生窗口，FastAPI 提供 REST/WebSocket，节点插件是代码，模板是 JSON 数据。
 
-> 当前版本：`0.3.0`。在 0.2 的 Agent 工作流基础上补齐条件分支、意图分类、文本/代码、流程状态、本地知识库、SQLite、直接回复等节点；代码节点支持 Python、PowerShell 与 CMD。
+> 当前版本：`0.4.0`。在 0.3 基础上增加一对一侦测器、运行内广播收发、文件引用直传模型、数据/字段分端口输出的漏斗，以及带上下文和知识检索的 AI 对话模板；节点卡片直接显示最多 3 个关键参数。代码节点继续支持 Python、PowerShell 与 CMD。
 
 ---
 
@@ -38,31 +38,36 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 
 顶部导航分为：
 
-- **工作流**：三栏画布（节点库 / 画布 / 属性与运行检查器）+ 实时日志。节点库按分类折叠为卡片，底部 `AI / 逻辑 / 数据 / 知识 / 触发 / 文件` 可点击跳转；左右两栏都可以折叠成侧边窄条，把空间让给画布。
+- **工作流**：三栏画布（节点库 / 画布 / 属性与运行检查器）+ 实时日志。节点库按分类折叠为卡片，标题栏有“展开全部分类 / 重载插件 / 折叠节点库”，底部 `AI / 逻辑 / 数据 / 知识 / 触发 / 文件` 可点击跳转；左右两栏都可以折叠成侧边窄条，把空间让给画布。
 - **模板**：模板卡片库，支持搜索、内置/我的筛选、导入、导出、新建。
 - **运行**：跨模板的运行历史表，支持停止、查看详情。
 - **设置**：模型密钥、网络代理、自动化触发、数据与存储、运行/端口/外观、关于。
 
-画布按 `DESIGN.md` 的深色控制台语言重构：近黑画布、Binance Yellow `#FCD535` 作为唯一主强调色、绿色/红色只表示运行状态、细边框、低圆角、无紫色渐变。节点卡片使用 `248×136`，描述两行截断，端口标签默认隐藏、悬停/选中才出现，并且始终放在节点外侧，避免文字与端口标签重叠；适应画布最大缩放到 100%，避免小流程被放大到 200% 后发虚。默认窗口 `1400×800`，在 125% DPI 下也能给画布留出足够宽度。
+画布按 `DESIGN.md` 的深色控制台语言重构：近黑画布、Binance Yellow `#FCD535` 作为唯一主强调色、绿色/红色只表示运行状态、细边框、低圆角、无紫色渐变。节点卡片使用 `248×168`，描述两行截断，并在卡片上直接显示最多 3 个关键参数（标签 + 截断值），改完参数后无需再点开检查器确认；端口标签默认隐藏、悬停/选中才出现，并且始终放在节点外侧，避免文字与端口标签重叠；适应画布最大缩放到 100%，避免小流程被放大到 200% 后发虚。默认窗口 `1400×800`，在 125% DPI 下也能给画布留出足够宽度。
 
 ---
 
 ## 3. 节点
 
-当前内置 **29 个节点**，全部是 `builtin_nodes/<id>/manifest.json` + `main.py` 的独立插件；也可以按同样结构在数据目录 `nodes/` 下添加用户节点。
+当前内置 **33 个节点**，全部是 `builtin_nodes/<id>/manifest.json` + `main.py` 的独立插件；也可以按同样结构在数据目录 `nodes/` 下添加用户节点。
 
 ### 3.1 AI 与文件
 
 | id | 名称 | 说明 |
 |---|---|---|
-| `agent_model` | 模型调用 | DeepSeek / Kimi / 通义千问 / GLM / 火山引擎 / OpenAI 兼容接口；支持系统提示词、温度、最大 Token、思考强度、JSON 输出、逐项批处理、可选对话历史 |
+| `agent_model` | 模型调用 | DeepSeek / Kimi / 通义千问 / GLM / 火山引擎 / OpenAI 兼容接口；支持系统提示词、温度、最大 Token、思考强度、JSON 输出、逐项批处理、`history` 对话历史端口、`files` 附件端口（文本内联、图片多模态） |
 | `intent` | 意图识别 / 问题分类 | 用 LLM 把输入匹配到预设意图，输出 `result` 对象（含 `classificationId`、`intent`、`reason`）与 `case_1`…`case_4` / `else` 分支端口 |
 | `prompt_template` | 提示词模板 | 用 `{{input.x}}`、`{{item}}` 组装角色与用户提示词，输出 `text` / `messages` |
-| `agent_memory` | 会话记忆 | 把多轮消息持久化到数据目录 `memory/`，支持 read / append / replace / clear，跨运行保留上下文 |
-| `file_upload` | 文件上传 | 从 `uploads/` 或绝对路径读取文件，输出文本、Base64、元信息；属性面板可直接选择文件上传 |
+| `agent_memory` | 会话记忆 | 把多轮消息持久化到数据目录 `memory/`，支持 read / append / append_exchange / replace / clear；`append_exchange` 在模型成功后一次性写入用户与助手两条消息 |
+| `file_upload` | 文件上传 | 从 `uploads/` 或绝对路径读取文件，输出 `file` 文件引用、文本、Base64、元信息；属性面板可直接选择文件上传，把 `file` 连到模型 `files` 端口即可随提示词发送 |
+| `reply` | 直接回复 | 把文本/JSON 推送到运行界面（toast + 日志），可作为分支终点 |
 | `file_output` | 文件输出 | 写入 `outputs/`，支持 text / json / base64、追加；生成可下载相对路径 |
 
-模型节点默认值来自「设置 → 模型与密钥」；每个节点可单独覆盖提供商、模型和思考强度。大批量任务可以用 `loop` 产出 `items`，再打开模型节点的「批量模式（逐项调用）」。
+模型节点默认值来自「设置 → 模型与密钥」；每个节点可单独覆盖提供商、模型和思考强度。温度和最大输出 Token 在 UI 与后端双重限制为非负（温度 0–2，Token ≥1）。大批量任务可以用 `loop` 产出 `items`，再打开模型节点的「批量模式（逐项调用）」。
+
+内置模板 **「AI 对话（上下文）」** 把 `agent_memory`、`knowledge_search`、`prompt_template`、`agent_model` 与 `reply` 串成一条多轮对话链：先读取历史消息，检索本地知识并组装提示词，把历史接到模型的 `history` 端口；模型成功后，才用 `agent_memory` 的 `append_exchange` 一次性写入“用户 + 助手”两条消息。模型失败时不会留下半轮对话。模板不包含密钥；未配置 API Key 时会在模型节点给出明确配置提示，知识库为空也能正常回答。
+
+附件规则：文件节点的 `file` 输出连到模型的 `files` 输入。文本 / 代码 / JSON 会内联到用户消息；图片会按 OpenAI 兼容的 `image_url` 多模态内容发送；其他二进制只附带文件名、MIME 与大小，不会把整个文件硬塞进上下文。DeepSeek 等纯文本模型不保证支持图片，接口会返回明确错误。
 
 ### 3.2 逻辑
 
@@ -83,10 +88,18 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 | id | 名称 | 说明 |
 |---|---|---|
 | `text` | 文本处理 | trim / upper / lower / replace / regex_replace / regex_extract / split / join / substring / strip_html / length / json_pretty；输出 `text` / `items` / `count` / `json` |
+| `funnel` | 漏斗 | 按条目汇总上游数据与字段；用户条目覆盖上游字段，空值不输出；`data` 与 `fields` 从两个独立端口输出，另有 `count` |
+| `broadcast_send` | 发送广播 | 只有输入端口、没有输出端口；把数据或 `true` 发到具名频道，支持顺延时长、动态时长路径、数组拆包；发送端无冷却 |
+| `broadcast_receive` | 接收广播 | 没有输入端口；绑定一个广播名称并触发下游，接收端独立冷却、冷却期数据包直接丢弃；支持 collect / first 两种接收方式 |
+| `detector` | 侦测器 | 一对一侦测指定节点（ID 或名称），可等待目标结束，输出 `working` / `status` / `detail`；属性面板提供目标下拉框 |
 | `code` | 代码 / 脚本 | 执行 Python、PowerShell 或 CMD。Python 使用 `data` 或 `main(data)`；PowerShell（`powershell` / `ps1` / `psl`）使用 `$FlowInput` / `$FlowOutput`；CMD 可用 `%FLOWORDER_INPUT_FILE%` / `%FLOWORDER_OUTPUT_FILE%`。脚本以当前用户权限在本机运行 |
 | `flow_state` | 流程状态 | 本次运行内共享键值状态，set / get / delete / list / clear；解决非相邻节点之间的数据传递 |
 
 Python 代码节点返回的 `result` 或 `main(data)` 返回值会被序列化为 `json`；PowerShell/CMD 的输出文件或标准输出会尝试解析为 JSON。代码节点有独立超时，默认 30 秒，最大 120 秒。
+
+**漏斗语义**：`data` 输入可以是单个值或数组；`fields` 输入可以是单个对象或与数据对齐的数组。`entries` 是 JSON 数组，每项支持 `{"field":"temperature","value":0.7}` 或 `{"fields":{...}}`；条目按顺序与数据对齐，只有一个条目时会应用到所有数据。用户条目覆盖上游字段，`None` 与空字符串不输出。输出 `data` 与 `fields` 是两个对齐的数组，不再混在一个对象里。
+
+**广播语义**：广播只在同一次运行内存在。发送端发完即结束，没有冷却；接收端在首次接收瞬间按数据包里的 `duration` 进入独立冷却，冷却期内到达的包直接丢弃、不排队。一个接收端只绑定一个名称，多个接收端可监听同名广播。执行器会为接收端预留额外线程，并在所有发送端结束后关闭频道，避免等待死锁。由于 DAG 节点每次运行只执行一次，接收端默认用 `collect` 收集本次窗口内的包并通过 `packets` 输出；需要“收到第一个就往下走”时改用 `first`。单频道最多保留 1000 个数据包。
 
 ### 3.4 知识库与数据库
 
@@ -114,7 +127,8 @@ Python 代码节点返回的 `result` 或 `main(data)` 返回值会被序列化�
 
 - 图像 / 视频生成：不同厂商的接口与计费差异较大，当前可通过 `http_request` 或 `code` 节点接入具体 API；
 - 人工审批 / Human-in-the-Loop：需要运行暂停、恢复与前端表单，当前执行器尚未实现“等待中”状态；
-- 真正的子图并行批处理：现有 `loop` 负责数组拆分、模型节点负责逐项批处理，复杂并行可用 `code` 节点实现。
+- 真正的子图并行批处理：现有 `loop` 负责数组拆分、模型节点负责逐项批处理，复杂并行可用 `code` 节点实现；
+- 广播的“多次重复触发下游”：当前 DAG 每次运行每个节点只执行一次，接收端把发送窗口内的包聚合到 `packets`，下游执行一次；需要逐包处理时可在下游接 `loop` 遍历 `packets`。发送端的 `duration` 用于接收端独立冷却，不会让发送节点长时间驻留。
 
 ### 3.7 基础
 
@@ -291,7 +305,7 @@ $env:PYTHONPATH='J:\Agent_Workspace\流序FlowOrder'
 python -m unittest discover -s tests -t . -v
 ```
 
-0.3 覆盖 45 项：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配、模型列表解析、分支汇合、if/else 与意图路由、文本处理、Python/PowerShell/CMD 代码节点、流程状态、知识库写入/检索、SQLite CRUD、直接回复、循环、文件输入输出、会话记忆、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
+0.4 覆盖 **55 项**：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配与负值钳制、模型列表解析、分支汇合、if/else 与意图路由、文本处理、Python/PowerShell/CMD 代码节点、流程状态、知识库写入/检索、SQLite CRUD、直接回复、循环、文件输入输出与文件引用、会话记忆、模型历史/附件消息、漏斗分端口、一对一侦测、广播收发与无发送端跳过、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
 
 ---
 
