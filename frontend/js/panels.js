@@ -375,6 +375,12 @@ export class Panels {
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category).push(manifest);
     }
+    // 全部分类都被折叠时，节点库会只剩下标题，看起来像“节点卡片消失了”。
+    // 保留单个分类折叠，但不允许进入“一个卡片都看不到”的状态。
+    if (!term && groups.size && [...groups.keys()].every((category) => this.collapsedCategories.has(category))) {
+      this.collapsedCategories.clear();
+      this.writeJson('floworder.palette.collapsed.v2', []);
+    }
     const order = [...CATEGORIES.filter((category) => category !== '其他'), '其他'];
     const fragment = document.createDocumentFragment();
     for (const category of order) {
