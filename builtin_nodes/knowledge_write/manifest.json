@@ -1,0 +1,27 @@
+{
+  "id": "knowledge_write",
+  "name": "知识库写入",
+  "description": "把文本与元数据写入本地知识库 collection，供知识库检索节点使用；文件保存在数据目录 knowledge/ 下。",
+  "category": "知识",
+  "icon": "✚",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "KnowledgeWriteNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "id", "type": "string", "label": "文档 ID"},
+    {"name": "title", "type": "string", "label": "标题"},
+    {"name": "collection", "type": "string", "label": "集合"},
+    {"name": "path", "type": "string", "label": "相对路径"},
+    {"name": "bytes", "type": "integer", "label": "字节数"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "collection": {"type": "string", "title": "知识库集合", "default": "default"},
+      "title": {"type": "string", "title": "标题 / 模板", "default": "{{input.title}}"},
+      "content": {"type": "string", "title": "内容 / 模板", "format": "textarea", "default": "{{input}}"},
+      "metadata": {"type": "string", "title": "元数据（JSON 对象）", "format": "textarea", "default": "{}"}
+    }
+  }
+}

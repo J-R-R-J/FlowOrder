@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
+from backend.node_utils import parse_json
 
 
 @register
@@ -36,6 +37,9 @@ class StartNode(BaseNode):
                 payload = json.loads(raw)
             except ValueError:
                 payload = raw
+        declared = parse_json(self.params.get("variables"), {})
+        if isinstance(declared, dict):
+            context.variables.update(declared)
         context.log("", "流程开始", "info")
         return {"payload": payload, "variables": dict(context.variables)}
 

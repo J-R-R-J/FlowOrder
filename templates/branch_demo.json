@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "branch_demo",
+  "name": "条件分支演示",
+  "description": "开始 → 条件分支 True/False → 文本处理 → 合并 → 结束；不需要模型密钥。",
+  "variables": {},
+  "nodes": [
+    {"id": "start", "type": "start", "label": "开始", "params": {"payload": "{\"score\": 85}"}, "x": 80, "y": 180},
+    {"id": "if", "type": "if_else", "label": "分数 >= 60？", "params": {"field": "payload.score", "operator": "gte", "value": "60"}, "x": 360, "y": 180},
+    {"id": "pass", "type": "text", "label": "通过", "params": {"operation": "trim", "text": "通过 ✅"}, "x": 640, "y": 80},
+    {"id": "fail", "type": "text", "label": "拒绝", "params": {"operation": "trim", "text": "拒绝 ❌"}, "x": 640, "y": 280},
+    {"id": "merge", "type": "merge", "label": "合并结果", "params": {"mode": "last"}, "x": 920, "y": 180},
+    {"id": "end", "type": "end", "label": "结束", "params": {}, "x": 1200, "y": 180}
+  ],
+  "edges": [
+    {"id": "e1", "source": "start", "target": "if", "source_port": "trigger", "target_port": "input"},
+    {"id": "e2", "source": "if", "target": "pass", "source_port": "true", "target_port": "input"},
+    {"id": "e3", "source": "if", "target": "fail", "source_port": "false", "target_port": "input"},
+    {"id": "e4", "source": "pass", "target": "merge", "source_port": "text", "target_port": "input"},
+    {"id": "e5", "source": "fail", "target": "merge", "source_port": "text", "target_port": "input"},
+    {"id": "e6", "source": "merge", "target": "end", "source_port": "merged", "target_port": "input"}
+  ]
+}

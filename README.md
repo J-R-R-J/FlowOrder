@@ -2,7 +2,7 @@
 
 一个**只在本机回环地址运行**的 Agent 工作流桌面工具：pywebview 开原生窗口，FastAPI 提供 REST/WebSocket，节点插件是代码，模板是 JSON 数据。
 
-> 当前版本：`0.2.0`。重点从通用 DAG 工具转向 **Agent 工作流**：模型调用、提示词、会话记忆、文件输入输出、分支循环，以及定时/进程/窗口/网络等系统触发器。
+> 当前版本：`0.3.0`。在 0.2 的 Agent 工作流基础上补齐条件分支、意图分类、文本/代码、流程状态、本地知识库、SQLite、直接回复等节点；代码节点支持 Python、PowerShell 与 CMD。
 
 ---
 
@@ -34,11 +34,11 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 
 ---
 
-## 2. 界面（0.2 多页面）
+## 2. 界面（0.3 多页面）
 
 顶部导航分为：
 
-- **工作流**：三栏画布（节点库 / 画布 / 属性与运行检查器）+ 实时日志。节点库按分类折叠为卡片，底部 `AI / 逻辑 / 触发 / 文件` 可点击跳转；左右两栏都可以折叠成侧边窄条，把空间让给画布。
+- **工作流**：三栏画布（节点库 / 画布 / 属性与运行检查器）+ 实时日志。节点库按分类折叠为卡片，底部 `AI / 逻辑 / 数据 / 知识 / 触发 / 文件` 可点击跳转；左右两栏都可以折叠成侧边窄条，把空间让给画布。
 - **模板**：模板卡片库，支持搜索、内置/我的筛选、导入、导出、新建。
 - **运行**：跨模板的运行历史表，支持停止、查看详情。
 - **设置**：模型密钥、网络代理、自动化触发、数据与存储、运行/端口/外观、关于。
@@ -49,11 +49,14 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 
 ## 3. 节点
 
+当前内置 **29 个节点**，全部是 `builtin_nodes/<id>/manifest.json` + `main.py` 的独立插件；也可以按同样结构在数据目录 `nodes/` 下添加用户节点。
+
 ### 3.1 AI 与文件
 
 | id | 名称 | 说明 |
 |---|---|---|
 | `agent_model` | 模型调用 | DeepSeek / Kimi / 通义千问 / GLM / 火山引擎 / OpenAI 兼容接口；支持系统提示词、温度、最大 Token、思考强度、JSON 输出、逐项批处理、可选对话历史 |
+| `intent` | 意图识别 / 问题分类 | 用 LLM 把输入匹配到预设意图，输出 `result` 对象（含 `classificationId`、`intent`、`reason`）与 `case_1`…`case_4` / `else` 分支端口 |
 | `prompt_template` | 提示词模板 | 用 `{{input.x}}`、`{{item}}` 组装角色与用户提示词，输出 `text` / `messages` |
 | `agent_memory` | 会话记忆 | 把多轮消息持久化到数据目录 `memory/`，支持 read / append / replace / clear，跨运行保留上下文 |
 | `file_upload` | 文件上传 | 从 `uploads/` 或绝对路径读取文件，输出文本、Base64、元信息；属性面板可直接选择文件上传 |
@@ -69,12 +72,33 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 | `switch` | 多级判断 | 类似 `if / elif / else`，最多 4 个分支 + else；只激活命中的出边，其余分支自动 `skipped` |
 | `loop` | 循环 / 遍历 | 解析数组，逐项提取、模板化或分块，输出 `items` / `text` / `count` |
 | `filter` | 过滤 / 去重 | 按字段条件筛选，支持去重与数量上限 |
+| `if_else` | 条件分支（True / False） | 支持单条件或条件组、AND / OR；只激活 `true` 或 `false` 物理端口，可直接在画布上看出走向 |
 | `merge` | 合并 | 汇总多路上游，array / object / last 三种模式 |
 | `json_extract` | 字段提取 | 按点路径从 JSON / 上游对象取值 |
 
-`switch` 的分支端口是 `case_1`…`case_4`、`else`；从对应端口拉线即可。引擎会按节点输出的 `_active_ports` 只激活命中的边，未命中的下游标记为跳过。
+`switch` 的分支端口是 `case_1`…`case_4`、`else`；从对应端口拉线即可。引擎会按节点输出的 `_active_ports` 只激活命中的边，未命中的下游标记为跳过。`if_else` 使用 `true` / `false` 两个物理端口；分支汇合到同一节点时，引擎只要求至少一条命中分支成功，不会被跳过的兄弟分支拖累。
 
-### 3.3 触发与网络
+### 3.3 数据、代码与状态
+
+| id | 名称 | 说明 |
+|---|---|---|
+| `text` | 文本处理 | trim / upper / lower / replace / regex_replace / regex_extract / split / join / substring / strip_html / length / json_pretty；输出 `text` / `items` / `count` / `json` |
+| `code` | 代码 / 脚本 | 执行 Python、PowerShell 或 CMD。Python 使用 `data` 或 `main(data)`；PowerShell（`powershell` / `ps1` / `psl`）使用 `$FlowInput` / `$FlowOutput`；CMD 可用 `%FLOWORDER_INPUT_FILE%` / `%FLOWORDER_OUTPUT_FILE%`。脚本以当前用户权限在本机运行 |
+| `flow_state` | 流程状态 | 本次运行内共享键值状态，set / get / delete / list / clear；解决非相邻节点之间的数据传递 |
+
+Python 代码节点返回的 `result` 或 `main(data)` 返回值会被序列化为 `json`；PowerShell/CMD 的输出文件或标准输出会尝试解析为 JSON。代码节点有独立超时，默认 30 秒，最大 120 秒。
+
+### 3.4 知识库与数据库
+
+| id | 名称 | 说明 |
+|---|---|---|
+| `knowledge_search` | 知识库检索 | 在数据目录 `knowledge/` 下按 collection 做本地关键词检索，输出 `result` 片段数组、拼接 `text`、`count`、`query`；无需向量库 |
+| `knowledge_write` | 知识库写入 | 把文本与元数据写入 `knowledge/<collection>/`，返回文档 `id`、`path`、`bytes` |
+| `sqlite` | SQLite 数据库 | 对数据目录 `databases/` 下的库执行 query / execute，支持 JSON 参数、只读打开，返回行、列、影响行数与最后插入 ID |
+
+知识库是轻量本地词法检索，不是向量语义检索；写入的文件不会被“清理数据存储”删除。
+
+### 3.5 触发与网络
 
 | id | 名称 | 说明 |
 |---|---|---|
@@ -85,6 +109,20 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 | `network_check` | 网络检测 | HTTP 状态、TCP 端口、DNS 解析，遵循全局代理 |
 
 触发节点在画布上可见、可手动运行；后台轮询器只扫描 **用户模板**，内置模板不会被自动触发。同一模板正在运行时不会叠加启动。触发器状态写入数据目录 `triggers.json`，重启后延续上次状态。
+
+### 3.6 暂未内置的节点
+
+- 图像 / 视频生成：不同厂商的接口与计费差异较大，当前可通过 `http_request` 或 `code` 节点接入具体 API；
+- 人工审批 / Human-in-the-Loop：需要运行暂停、恢复与前端表单，当前执行器尚未实现“等待中”状态；
+- 真正的子图并行批处理：现有 `loop` 负责数组拆分、模型节点负责逐项批处理，复杂并行可用 `code` 节点实现。
+
+### 3.7 基础
+
+| id | 名称 | 说明 |
+|---|---|---|
+| `start` | 开始 | 流程入口；可设置启动数据 `payload`，并用 `variables` JSON 声明默认变量 |
+| `end` | 结束 | 收集上游结果；可选 `outputs` JSON 声明多个最终输出变量 |
+| `reply` | 直接回复 | 把文本/JSON 推送到运行界面（toast + 日志），可作为分支终点 |
 
 ---
 
@@ -162,6 +200,9 @@ nodes/               # 用户节点插件
 uploads/             # 文件上传
 outputs/             # 文件输出
 memory/              # 会话记忆
+knowledge/           # 本地知识库 collection
+databases/           # SQLite 数据库
+tmp/                 # 代码节点临时目录
 triggers.json        # 触发器状态
 ```
 
@@ -174,7 +215,7 @@ triggers.json        # 触发器状态
 - 选择目录、打开目录；
 - **迁移并切换**（复制 config/templates/nodes，旧目录保留，重启生效）；
 - **恢复默认目录**；
-- **清理数据存储**按钮：清理 `runs/`、轮转日志、`tmp/`、`config.json.bad`；模板、节点、当前日志不会被自动删除；
+- **清理数据存储**按钮：清理 `runs/`、轮转日志、`tmp/`、`config.json.bad`；模板、节点、知识库、数据库、当前日志不会被自动删除；
 - 自动清理开关、保留天数、`crash.log` 上限、单文件上传上限。
 
 ---
@@ -238,7 +279,7 @@ API Key 不属于节点参数：节点只保存 `provider` 和 `model`，密钥�
 | GET | `/api/automation` | 触发器状态 |
 | POST | `/api/automation/check` | 立即检查一次 |
 | GET/POST | `/api/storage` / `/cleanup` / `/migrate` | 统计/清理/迁移 |
-| WS | `/ws` | 运行状态、节点状态、日志、触发器事件 |
+| WS | `/ws` | 运行状态、节点状态、日志、触发器事件、`direct_reply` 直接回复 |
 
 ---
 
@@ -250,7 +291,7 @@ $env:PYTHONPATH='J:\Agent_Workspace\流序FlowOrder'
 python -m unittest discover -s tests -t . -v
 ```
 
-0.2 覆盖 36 项：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配、模型列表解析、分支跳过、循环、文件输入输出、会话记忆、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
+0.3 覆盖 45 项：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配、模型列表解析、分支汇合、if/else 与意图路由、文本处理、Python/PowerShell/CMD 代码节点、流程状态、知识库写入/检索、SQLite CRUD、直接回复、循环、文件输入输出、会话记忆、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
 
 ---
 

@@ -1,0 +1,27 @@
+{
+  "id": "knowledge_search",
+  "name": "知识库检索",
+  "description": "在本地知识库中做关键词检索，返回相关片段数组 result 与拼接文本；无需向量库。",
+  "category": "知识",
+  "icon": "⌕",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "KnowledgeSearchNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "result", "type": "array", "label": "片段数组"},
+    {"name": "text", "type": "string", "label": "拼接文本"},
+    {"name": "count", "type": "integer", "label": "数量"},
+    {"name": "query", "type": "string", "label": "查询"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "collection": {"type": "string", "title": "知识库集合（留空搜索全部）", "default": "default"},
+      "query": {"type": "string", "title": "查询 / 模板", "format": "textarea", "description": "留空自动读取输入文本；支持 {{input.text}}。", "default": ""},
+      "top_k": {"type": "integer", "title": "返回片段数", "default": 5, "minimum": 1, "maximum": 20},
+      "min_score": {"type": "number", "title": "最低分数", "default": 0.0},
+      "max_chars": {"type": "integer", "title": "单片段最大字符", "default": 1200}
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "if_else",
+  "name": "条件分支（True / False）",
+  "description": "按一个或多个条件判断，只激活 true 或 false 物理输出端口；支持 AND / OR 组合。",
+  "category": "逻辑",
+  "icon": "⑂",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "IfElseNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "true", "type": "any", "label": "True"},
+    {"name": "false", "type": "any", "label": "False"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "field": {"type": "string", "title": "取值路径", "description": "留空使用整个输入；支持 a.b.c。", "default": ""},
+      "conditions": {"type": "string", "title": "条件组（JSON 数组，可选）", "format": "textarea", "description": "每项 {field, operator, value}；留空时使用下面的单条件。", "default": "[]"},
+      "logic": {"type": "string", "title": "组合方式", "enum": ["all", "any"], "default": "all"},
+      "operator": {"type": "string", "title": "单条件判断方式", "enum": ["truthy", "falsy", "equals", "not_equals", "contains", "not_contains", "starts_with", "ends_with", "regex", "in", "not_in", "exists", "not_exists", "gt", "gte", "lt", "lte"], "default": "truthy"},
+      "value": {"type": "string", "title": "单条件比较值", "default": ""},
+      "case_sensitive": {"type": "boolean", "title": "区分大小写", "default": false}
+    }
+  }
+}

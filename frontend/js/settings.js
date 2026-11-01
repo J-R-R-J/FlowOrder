@@ -654,6 +654,7 @@ export class SettingsView {
       ['模板', storage.sections?.templates?.bytes],
       ['节点', storage.sections?.nodes?.bytes],
       ['上传 / 输出', (storage.sections?.uploads?.bytes || 0) + (storage.sections?.outputs?.bytes || 0)],
+      ['知识 / 数据库', (storage.sections?.knowledge?.bytes || 0) + (storage.sections?.databases?.bytes || 0)],
       ['磁盘可用', storage.disk?.free],
     ];
     for (const [label, value] of items) {
@@ -674,10 +675,10 @@ export class SettingsView {
       field('单文件上传上限（MB）', maxUpload, '范围 1–200 MB。'),
     );
 
-    const cleanupResult = el('span', 'storage-note', '只清理日志 / 运行产物 / 临时文件；模板与节点永不自动删除。');
+    const cleanupResult = el('span', 'storage-note', '只清理日志 / 运行产物 / 临时文件；模板、知识库、数据库与节点永不自动删除。');
     const cleanupActions = el('div', 'settings-actions');
     cleanupActions.appendChild(button('清理数据存储', 'btn danger', async () => {
-      const ok = await this.confirm('清理数据存储', `将清理：${storage.root}\n\n• runs 运行产物\n• 轮转日志\n• tmp 临时文件\n• 损坏配置备份\n\n模板与节点不会被删除。`);
+      const ok = await this.confirm('清理数据存储', `将清理：${storage.root}\n\n• runs 运行产物\n• 轮转日志\n• tmp 临时文件\n• 损坏配置备份\n\n模板、知识库、数据库与节点不会被删除。`);
       if (!ok) return;
       try {
         const response = await api.cleanupStorage(false);

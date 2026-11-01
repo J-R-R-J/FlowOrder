@@ -1,0 +1,112 @@
+{
+  "id": "intent",
+  "name": "意图识别 / 问题分类",
+  "description": "用大模型把输入分类到预设意图，输出 classificationId、reason 与分类分支；未命中为 0。",
+  "category": "AI 模型",
+  "icon": "◈",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "IntentNode",
+  "input_ports": [
+    {
+      "name": "input",
+      "type": "any",
+      "label": "输入"
+    }
+  ],
+  "output_ports": [
+    {
+      "name": "result",
+      "type": "dict",
+      "label": "分类结果"
+    },
+    {
+      "name": "case_1",
+      "type": "any",
+      "label": "分类 1"
+    },
+    {
+      "name": "case_2",
+      "type": "any",
+      "label": "分类 2"
+    },
+    {
+      "name": "case_3",
+      "type": "any",
+      "label": "分类 3"
+    },
+    {
+      "name": "case_4",
+      "type": "any",
+      "label": "分类 4"
+    },
+    {
+      "name": "else",
+      "type": "any",
+      "label": "未命中"
+    }
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "provider": {
+        "type": "string",
+        "title": "模型提供商",
+        "enum": [
+          "deepseek",
+          "kimi",
+          "qwen",
+          "glm",
+          "volcengine",
+          "openai"
+        ],
+        "default": "deepseek"
+      },
+      "model": {
+        "type": "string",
+        "title": "模型 / 接入点",
+        "default": ""
+      },
+      "categories": {
+        "type": "string",
+        "title": "分类定义（JSON 数组）",
+        "format": "textarea",
+        "default": "[{\"label\":\"咨询\",\"description\":\"了解产品或服务\"},{\"label\":\"售后\",\"description\":\"退换修等问题\"},{\"label\":\"闲聊\",\"description\":\"与业务无关\"}]"
+      },
+      "input_field": {
+        "type": "string",
+        "title": "输入字段路径",
+        "description": "从上游对象取字段；留空使用 input.text 或整个输入。",
+        "default": ""
+      },
+      "query": {
+        "type": "string",
+        "title": "分类文本模板",
+        "format": "textarea",
+        "description": "留空自动使用输入文本；支持 {{input.text}}。",
+        "default": ""
+      },
+      "system_prompt": {
+        "type": "string",
+        "title": "系统提示词",
+        "format": "textarea",
+        "default": "你是一个严格的文本分类器。只返回 JSON，不要解释。"
+      },
+      "temperature": {
+        "type": "number",
+        "title": "温度",
+        "default": 0.0
+      },
+      "max_tokens": {
+        "type": "integer",
+        "title": "最大输出 Token",
+        "default": 512
+      },
+      "timeout": {
+        "type": "number",
+        "title": "超时（秒）",
+        "default": 60
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "code",
+  "name": "代码 / 脚本",
+  "description": "执行 Python、PowerShell 或 CMD 脚本，弥补可视化节点无法覆盖的逻辑；脚本以当前用户权限在本机运行。",
+  "category": "数据",
+  "icon": "</>",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "CodeNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "json", "type": "any", "label": "JSON"},
+    {"name": "text", "type": "string", "label": "文本"},
+    {"name": "stdout", "type": "string", "label": "标准输出"},
+    {"name": "exit_code", "type": "integer", "label": "退出码"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "language": {"type": "string", "title": "脚本语言", "enum": ["python", "powershell", "cmd"], "default": "python"},
+      "code": {"type": "string", "title": "脚本内容", "format": "textarea", "description": "Python: 使用 data 变量或 main(data)；PowerShell: 使用 $FlowInput，设置 $FlowOutput；CMD: 可用 %FLOWORDER_INPUT_FILE% / %FLOWORDER_OUTPUT_FILE%。", "default": "result = {\"text\": str(data.get(\"input\", \"\"))}"},
+      "timeout": {"type": "integer", "title": "超时（秒）", "default": 30, "minimum": 1, "maximum": 120}
+    }
+  }
+}

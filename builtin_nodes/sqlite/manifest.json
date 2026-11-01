@@ -1,0 +1,29 @@
+{
+  "id": "sqlite",
+  "name": "SQLite 数据库",
+  "description": "对数据目录 databases/ 下的 SQLite 库执行查询或写入；返回行、列、影响行数与最后插入 ID。",
+  "category": "数据",
+  "icon": "▤",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "SQLiteNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "rows", "type": "array", "label": "结果行"},
+    {"name": "columns", "type": "array", "label": "列名"},
+    {"name": "count", "type": "integer", "label": "行数"},
+    {"name": "affected", "type": "integer", "label": "影响行数"},
+    {"name": "last_insert_id", "type": "integer", "label": "最后插入 ID"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "database": {"type": "string", "title": "数据库文件", "description": "相对数据目录 databases/；例如 floworder.db", "default": "floworder.db"},
+      "operation": {"type": "string", "title": "操作", "enum": ["query", "execute"], "default": "query"},
+      "sql": {"type": "string", "title": "SQL（支持 {{input.x}} 模板）", "format": "textarea", "default": "SELECT 1 AS ok"},
+      "params": {"type": "string", "title": "参数（JSON 数组或对象）", "format": "textarea", "default": "[]"},
+      "read_only": {"type": "boolean", "title": "只读打开", "default": false},
+      "max_rows": {"type": "integer", "title": "最多返回行数", "default": 200, "minimum": 1, "maximum": 2000}
+    }
+  }
+}

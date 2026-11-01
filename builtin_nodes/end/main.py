@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
+from backend.node_utils import parse_json, render_template
 
 
 @register
@@ -31,8 +32,20 @@ class EndNode(BaseNode):
         if not self.params.get("keep_input", True) and isinstance(value, dict):
             if len(value) == 1:
                 value = next(iter(value.values()))
+        declared = parse_json(self.params.get("outputs"), {})
+        rendered: dict[str, Any] = {}
+        if isinstance(declared, dict):
+            for key, template in declared.items():
+                if isinstance(template, str):
+                    rendered[str(key)] = render_template(template, inputs)
+                else:
+                    rendered[str(key)] = template
         context.log("", "流程到达结束节点", "info")
-        return {"final": value}
+        result: dict[str, Any] = {"final": value}
+        if rendered:
+            result["outputs"] = rendered
+            result.update(rendered)
+        return result
 
     def on_close(self) -> None:
         pass

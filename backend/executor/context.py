@@ -34,6 +34,9 @@ class RunContext:
         self.run_state = run_state
         self.services = services or {}
         self.started_monotonic = time.monotonic()
+        # 本次运行共享的 Flow State；节点可用 flow_state 读写。
+        self.flow_state: dict[str, Any] = {}
+        self.flow_state_lock = threading.RLock()
 
     @property
     def cancelled(self) -> bool:

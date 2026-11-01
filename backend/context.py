@@ -29,7 +29,7 @@ class AppContext:
     run_service: RunService
     secrets: SecretStore | None = None
     triggers: Any = None
-    version: str = "0.2.0"
+    version: str = "0.3.0"
     started_at: str = field(default_factory=now_iso)
     watcher: Any = None
     active_port: int = 0

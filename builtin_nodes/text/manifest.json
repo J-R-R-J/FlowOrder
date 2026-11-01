@@ -1,0 +1,35 @@
+{
+  "id": "text",
+  "name": "文本处理",
+  "description": "拼接、分割、替换、正则抽取、去 HTML、截取与 JSON 格式化；输出文本、数组和数量。",
+  "category": "数据",
+  "icon": "T",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "TextNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"},
+    {"name": "text", "type": "string", "label": "文本"}
+  ],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "文本"},
+    {"name": "items", "type": "array", "label": "数组"},
+    {"name": "count", "type": "integer", "label": "数量"},
+    {"name": "json", "type": "any", "label": "JSON"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "operation": {"type": "string", "title": "处理方式", "enum": ["trim", "upper", "lower", "replace", "regex_replace", "regex_extract", "split", "join", "substring", "strip_html", "length", "json_pretty"], "default": "trim"},
+      "text": {"type": "string", "title": "输入文本 / 模板", "format": "textarea", "description": "支持 {{input.text}}、{{item}} 等；留空自动读取上游文本。", "default": ""},
+      "pattern": {"type": "string", "title": "查找 / 正则 / 分隔符", "default": ""},
+      "replacement": {"type": "string", "title": "替换为", "default": ""},
+      "separator": {"type": "string", "title": "连接分隔符", "default": ", "},
+      "start": {"type": "integer", "title": "截取起点", "default": 0},
+      "end": {"type": "integer", "title": "截取终点（-1 为末尾）", "default": -1},
+      "max_chars": {"type": "integer", "title": "最大字符数（0 不限制）", "default": 0},
+      "dedupe": {"type": "boolean", "title": "数组去重", "default": true},
+      "case_sensitive": {"type": "boolean", "title": "区分大小写", "default": false}
+    }
+  }
+}

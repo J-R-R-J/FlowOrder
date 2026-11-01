@@ -1,0 +1,24 @@
+{
+  "id": "reply",
+  "name": "直接回复",
+  "description": "把最终文本直接推送到运行界面（toast + 日志），可作为分支终点；不要求汇总到结束节点。",
+  "category": "基础",
+  "icon": "➤",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "ReplyNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "message", "type": "any", "label": "回复内容"},
+    {"name": "format", "type": "string", "label": "格式"},
+    {"name": "delivered", "type": "boolean", "label": "已推送"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "message": {"type": "string", "title": "回复内容 / 模板", "format": "textarea", "description": "支持 {{input.text}}；留空自动读取输入。", "default": "{{input}}"},
+      "format": {"type": "string", "title": "格式", "enum": ["text", "json"], "default": "text"},
+      "level": {"type": "string", "title": "级别", "enum": ["info", "success", "warning"], "default": "info"}
+    }
+  }
+}

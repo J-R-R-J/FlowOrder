@@ -466,7 +466,7 @@ a { color: var(--accent); }
 .panel-tab.active { color: var(--accent); background: var(--accent-soft); }
 .panel-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
 .panel-footer { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 9px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 10px; }
-.palette-jumps { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.palette-jumps { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; }
 .jump-chip {
   height: 21px;
   padding: 0 6px;
@@ -934,6 +934,7 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .cat-逻辑 { --cat: #f0b90b; --cat-soft: rgba(240,185,11,.13); }
 .cat-工具 { --cat: #0ecb81; --cat-soft: rgba(14,203,129,.12); }
 .cat-数据 { --cat: #a78bfa; --cat-soft: rgba(167,139,250,.12); }
+.cat-知识 { --cat: #d946ef; --cat-soft: rgba(217,70,239,.12); }
 .cat-其他 { --cat: #707a8a; --cat-soft: rgba(112,122,138,.12); }
 
 /* ------------------------------------------------------------------ */

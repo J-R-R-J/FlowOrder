@@ -593,6 +593,19 @@ function handleMessage(message) {
       refreshRuns();
       break;
     }
+    case 'direct_reply': {
+      const text = String(message.message || '');
+      store.addLog({
+        run_id: message.run_id || '',
+        node_id: message.node_id || '',
+        level: message.level || 'info',
+        message: `[直接回复] ${text}`,
+        ts: message.ts || new Date().toISOString(),
+        local: true,
+      });
+      notify(text.length > 180 ? `${text.slice(0, 180)}…` : text || '流程回复', message.level || 'info');
+      break;
+    }
     case 'storage_cleaned': {
       notify(`已清理 ${message.removed_files || 0} 个文件`, 'success');
       break;

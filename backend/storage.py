@@ -140,6 +140,9 @@ def storage_stats(paths: AppPaths) -> dict[str, Any]:
         "nodes": _section_stats(paths.nodes_dir),
         "uploads": _section_stats(paths.root / "uploads"),
         "outputs": _section_stats(paths.root / "outputs"),
+        "memory": _section_stats(paths.root / "memory"),
+        "knowledge": _section_stats(paths.root / "knowledge"),
+        "databases": _section_stats(paths.root / "databases"),
     }
     total_bytes = sum(item["bytes"] for item in sections.values())
     total_files = sum(item["files"] for item in sections.values())

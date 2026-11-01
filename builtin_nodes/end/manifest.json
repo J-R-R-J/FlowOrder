@@ -9,10 +9,18 @@
   "entry": "main.py",
   "entry_class": "EndNode",
   "input_ports": [
-    {"name": "input", "type": "any", "label": "输入"}
+    {
+      "name": "input",
+      "type": "any",
+      "label": "输入"
+    }
   ],
   "output_ports": [
-    {"name": "final", "type": "any", "label": "最终结果"}
+    {
+      "name": "final",
+      "type": "any",
+      "label": "最终结果"
+    }
   ],
   "params_schema": {
     "type": "object",
@@ -22,9 +30,18 @@
         "title": "保留上游结构",
         "description": "开启时保留完整输入，关闭时尽量解包为单个值。",
         "default": true
+      },
+      "outputs": {
+        "type": "string",
+        "title": "输出变量（JSON 对象，可选）",
+        "format": "textarea",
+        "description": "例如 {\"answer\":\"{{input.final}}\",\"count\":\"{{input.count}}\"}；会同时放入 outputs 与顶层结果。",
+        "default": ""
       }
     },
     "required": []
   },
-  "requires": {"python": ">=3.10"}
+  "requires": {
+    "python": ">=3.10"
+  }
 }

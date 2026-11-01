@@ -10,7 +10,11 @@
   "entry_class": "StartNode",
   "input_ports": [],
   "output_ports": [
-    {"name": "trigger", "type": "any", "label": "触发"}
+    {
+      "name": "trigger",
+      "type": "any",
+      "label": "触发"
+    }
   ],
   "params_schema": {
     "type": "object",
@@ -21,9 +25,18 @@
         "description": "可留空；若填写 JSON 会自动解析。",
         "default": "",
         "format": "textarea"
+      },
+      "variables": {
+        "type": "string",
+        "title": "声明变量（JSON 对象，可选）",
+        "format": "textarea",
+        "description": "例如 {\"city\":\"上海\",\"limit\":10}；会合并进本次运行变量，可用 {{vars.city}} 引用。",
+        "default": "{}"
       }
     },
     "required": []
   },
-  "requires": {"python": ">=3.10"}
+  "requires": {
+    "python": ">=3.10"
+  }
 }

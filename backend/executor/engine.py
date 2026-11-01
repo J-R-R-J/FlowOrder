@@ -158,6 +158,7 @@ class WorkflowExecutor:
 
                 # 1) 传播跳过，收集就绪节点
                 changed = True
+                terminal_states = {"success", "failed", "skipped", "cancelled"}
                 while changed:
                     changed = False
                     for node_id in list(pending):
@@ -169,32 +170,23 @@ class WorkflowExecutor:
                             scheduled.add(node_id)
                             ready.append(node_id)
                             changed = True
-                        elif any(
-                            item in ("failed", "skipped", "cancelled")
-                            for item in parent_states
-                        ):
-                            pending.discard(node_id)
-                            statuses[node_id] = "skipped"
-                            state.node_states[node_id] = "skipped"
-                            ctx.emit_node(
-                                node_id,
-                                "skipped",
-                                error="上游节点失败或跳过",
-                            )
-                            changed = True
-                        elif parent_states and all(
-                            item == "success" for item in parent_states
-                        ):
+                        elif any(item not in terminal_states for item in parent_states):
+                            # 还有父节点在运行/排队，等它完成。
+                            continue
+                        elif any(item == "success" for item in parent_states):
+                            # 分支合并：只要求至少一条命中分支成功；
+                            # 被 _active_ports 跳过的兄弟分支不应拖累汇合节点。
                             incoming = pred_edges[node_id]
-                            matched = [
-                                edge
-                                for edge in incoming
-                                if str(edge["source"]) not in active_ports
-                                or active_ports[str(edge["source"])] is None
-                                or not edge.get("source_port")
-                                or str(edge.get("source_port") or "")
-                                in (active_ports[str(edge["source"])] or set())
-                            ]
+                            matched = []
+                            for edge in incoming:
+                                source_id = str(edge["source"])
+                                if statuses.get(source_id) != "success":
+                                    continue
+                                ports = active_ports.get(source_id)
+                                source_port = str(edge.get("source_port") or "")
+                                if ports is not None and source_port and source_port not in ports:
+                                    continue
+                                matched.append(edge)
                             if incoming and not matched:
                                 pending.discard(node_id)
                                 statuses[node_id] = "skipped"
@@ -211,6 +203,17 @@ class WorkflowExecutor:
                             pending.discard(node_id)
                             scheduled.add(node_id)
                             ready.append(node_id)
+                            changed = True
+                        else:
+                            # 所有父节点都失败/跳过：下游没有可用输入。
+                            pending.discard(node_id)
+                            statuses[node_id] = "skipped"
+                            state.node_states[node_id] = "skipped"
+                            ctx.emit_node(
+                                node_id,
+                                "skipped",
+                                error="上游节点失败或跳过",
+                            )
                             changed = True
 
                 # 2) 提交可运行节点

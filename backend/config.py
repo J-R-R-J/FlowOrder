@@ -149,6 +149,8 @@ class AppPaths:
             self.templates_dir,
             self.logs_dir,
             self.runs_dir,
+            self.root / "knowledge",
+            self.root / "databases",
         ):
             directory.mkdir(parents=True, exist_ok=True)
 

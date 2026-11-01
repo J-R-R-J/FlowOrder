@@ -1,0 +1,27 @@
+{
+  "id": "flow_state",
+  "name": "流程状态",
+  "description": "在一次运行内共享键值状态，支持 set / get / delete / list，解决非相邻节点之间的数据传递。",
+  "category": "数据",
+  "icon": "◫",
+  "version": "0.3.0",
+  "entry": "main.py",
+  "entry_class": "FlowStateNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "value", "type": "any", "label": "值"},
+    {"name": "state", "type": "dict", "label": "状态快照"},
+    {"name": "found", "type": "boolean", "label": "是否存在"},
+    {"name": "key", "type": "string", "label": "键"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "mode": {"type": "string", "title": "操作", "enum": ["set", "get", "delete", "list", "clear"], "default": "set"},
+      "key": {"type": "string", "title": "键名", "default": "result"},
+      "value": {"type": "string", "title": "写入值 / 模板", "format": "textarea", "description": "支持 {{input.text}}；开启“解析 JSON”时可写入对象或数组。", "default": "{{input}}"},
+      "default": {"type": "string", "title": "读取默认值", "default": ""},
+      "parse_json": {"type": "boolean", "title": "解析 JSON", "default": true}
+    }
+  }
+}

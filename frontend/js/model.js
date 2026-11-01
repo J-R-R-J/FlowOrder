@@ -3,7 +3,7 @@
 export const NODE_W = 248;
 export const NODE_H = 136;
 export const HEADER_H = 48;
-export const CATEGORIES = ['AI 模型', '基础', '逻辑', '文件', '网络', '触发', '数据', '工具', '其他'];
+export const CATEGORIES = ['AI 模型', '基础', '逻辑', '文件', '网络', '触发', '数据', '知识', '工具', '其他'];
 
 const CATEGORY_SAFE = new Set(CATEGORIES);
 
@@ -21,6 +21,7 @@ export function catColor(category) {
     文件: '#2dbdb6',
     触发: '#f6465d',
     数据: '#a78bfa',
+    知识: '#d946ef',
     工具: '#0ecb81',
     其他: '#707a8a',
   }[category] || '#707a8a';
@@ -149,6 +150,24 @@ export function nodeSummary(manifest, node) {
       return params.path || '未选择文件';
     case 'http_request':
       return `${params.method || 'GET'} ${truncate(params.url || '未填写地址', 36)}`;
+    case 'if_else':
+      return `${params.field || '整个输入'} · ${params.logic === 'any' ? '任一' : '全部'}`;
+    case 'intent':
+      return '意图分类 · 4 分支';
+    case 'text':
+      return `文本 · ${params.operation || 'trim'}`;
+    case 'code':
+      return `${params.language || 'python'} · ${params.timeout || 30}s`;
+    case 'flow_state':
+      return `${params.mode || 'set'} · ${params.key || 'result'}`;
+    case 'knowledge_search':
+      return `检索 · ${params.collection || '全部'}`;
+    case 'knowledge_write':
+      return `写入 · ${params.collection || 'default'}`;
+    case 'sqlite':
+      return `${params.operation || 'query'} · ${params.database || 'floworder.db'}`;
+    case 'reply':
+      return `直接回复 · ${params.format || 'text'}`;
     default:
       return manifest.category || '';
   }
