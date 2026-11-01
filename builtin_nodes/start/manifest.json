@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "start",
+  "name": "开始",
+  "description": "流程入口。可以携带一份启动数据，后续节点通过 input 或变量读取。",
+  "category": "基础",
+  "icon": "▶",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "StartNode",
+  "input_ports": [],
+  "output_ports": [
+    {"name": "trigger", "type": "any", "label": "触发"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "string",
+        "title": "启动数据",
+        "description": "可留空；若填写 JSON 会自动解析。",
+        "default": "",
+        "format": "textarea"
+      }
+    },
+    "required": []
+  },
+  "requires": {"python": ">=3.10"}
+}

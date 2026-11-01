@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "delay",
+  "name": "等待",
+  "description": "按秒等待，期间可被取消。适合演示串行节奏或给外部服务留出时间。",
+  "category": "工具",
+  "icon": "◷",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "DelayNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"}
+  ],
+  "output_ports": [
+    {"name": "done", "type": "boolean", "label": "完成"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "seconds": {
+        "type": "number",
+        "title": "等待秒数",
+        "default": 1,
+        "minimum": 0,
+        "maximum": 600
+      }
+    },
+    "required": ["seconds"]
+  },
+  "requires": {"python": ">=3.10"}
+}

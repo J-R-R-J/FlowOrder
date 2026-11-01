@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "log",
+  "name": "日志",
+  "description": "向运行日志写入一条消息，并原样透传输入。调试流程时最常用的节点。",
+  "category": "工具",
+  "icon": "≡",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "LogNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"}
+  ],
+  "output_ports": [
+    {"name": "value", "type": "any", "label": "输出"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "message": {
+        "type": "string",
+        "title": "日志内容",
+        "description": "支持 {{变量名}}；留空时打印输入。",
+        "default": "",
+        "format": "textarea"
+      },
+      "level": {
+        "type": "string",
+        "title": "级别",
+        "enum": ["debug", "info", "warning", "error"],
+        "default": "info"
+      }
+    },
+    "required": []
+  },
+  "requires": {"python": ">=3.10"}
+}

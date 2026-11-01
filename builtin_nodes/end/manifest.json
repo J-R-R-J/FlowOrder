@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "end",
+  "name": "结束",
+  "description": "流程出口。收集上游输出作为本次运行的结果。",
+  "category": "基础",
+  "icon": "■",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "EndNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"}
+  ],
+  "output_ports": [
+    {"name": "final", "type": "any", "label": "最终结果"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "keep_input": {
+        "type": "boolean",
+        "title": "保留上游结构",
+        "description": "开启时保留完整输入，关闭时尽量解包为单个值。",
+        "default": true
+      }
+    },
+    "required": []
+  },
+  "requires": {"python": ">=3.10"}
+}

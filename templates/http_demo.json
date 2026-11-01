@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "http_demo",
+  "name": "HTTP 请求示例",
+  "description": "开始 → HTTP 请求 → 日志 → 结束。把地址换成你自己的接口即可；API Key 用 {{env.NAME}} 从环境变量注入请求头。",
+  "variables": {},
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "label": "开始",
+      "params": {"payload": "{\"demo\": true}"},
+      "x": 80,
+      "y": 180
+    },
+    {
+      "id": "request",
+      "type": "http_request",
+      "label": "GET 示例",
+      "params": {
+        "url": "https://httpbin.org/get",
+        "method": "GET",
+        "headers": "{\"Accept\": \"application/json\"}",
+        "body": "",
+        "timeout": 20
+      },
+      "x": 380,
+      "y": 160
+    },
+    {
+      "id": "log",
+      "type": "log",
+      "label": "记录响应",
+      "params": {"message": "", "level": "info"},
+      "x": 700,
+      "y": 180
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "label": "结束",
+      "params": {"keep_input": true},
+      "x": 1000,
+      "y": 180
+    }
+  ],
+  "edges": [
+    {"id": "e-start-request", "source": "start", "target": "request", "source_port": "trigger", "target_port": "input"},
+    {"id": "e-request-log", "source": "request", "target": "log", "source_port": "response", "target_port": "input"},
+    {"id": "e-log-end", "source": "log", "target": "end", "source_port": "value", "target_port": "input"}
+  ]
+}

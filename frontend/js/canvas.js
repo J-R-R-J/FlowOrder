@@ -1,0 +1,655 @@
+/* 画布：节点渲染、拖动、连线、缩放平移、小地图与自动布局。 */
+
+import {
+  NODE_H,
+  NODE_W,
+  catColor,
+  categoryClass,
+  edgePath,
+  portList,
+  portY,
+  truncate,
+} from './model.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SNAP = 8;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2.0;
+const GRID = 24;
+
+function makeElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+export class Canvas {
+  constructor(store, { notify } = {}) {
+    this.store = store;
+    this.notify = notify || (() => {});
+    this.wrap = document.getElementById('canvas-wrap');
+    this.canvas = document.getElementById('canvas');
+    this.world = document.getElementById('world');
+    this.grid = document.getElementById('grid');
+    this.edgesSvg = document.getElementById('edges');
+    this.edgeLayer = document.getElementById('edge-layer');
+    this.preview = document.getElementById('connection-preview');
+    this.nodesLayer = document.getElementById('nodes-layer');
+    this.emptyHint = document.getElementById('empty-hint');
+    this.status = document.getElementById('canvas-status');
+    this.zoomLabel = document.getElementById('zoom-label');
+    this.minimap = document.getElementById('minimap');
+    this.minimapCanvas = document.getElementById('minimap-canvas');
+    this.nodeEls = new Map();
+    this.edgeEls = new Map();
+    this.drag = null;
+    this.pan = null;
+    this.connection = null;
+    this.spacePressed = false;
+    this.pendingFit = false;
+    this.mini = null;
+
+    this.edgesSvg.setAttribute('width', '20000');
+    this.edgesSvg.setAttribute('height', '20000');
+    this.bindEvents();
+    this.bindToolbar();
+    this.store.on('graph', () => {
+      this.renderGraph();
+      if (this.pendingFit) {
+        this.pendingFit = false;
+        requestAnimationFrame(() => this.fitView());
+      }
+    });
+    this.store.on('template', () => {
+      this.pendingFit = true;
+    });
+    this.store.on('view', () => this.renderView());
+    this.store.on('selection', () => this.renderSelection());
+    this.store.on('run', () => this.renderRun());
+    this.store.on('history', () => this.updateHistoryButtons());
+    this.renderGraph();
+    this.renderView();
+  }
+
+  // ------------------------------------------------------------------
+  // 渲染
+  // ------------------------------------------------------------------
+  renderGraph() {
+    const { nodes, edges } = this.store.state;
+    this.nodeEls.clear();
+    this.edgeEls.clear();
+    const nodeFragment = document.createDocumentFragment();
+    for (const node of nodes) {
+      const element = this.createNodeElement(node);
+      this.nodeEls.set(node.id, element);
+      nodeFragment.appendChild(element);
+    }
+    this.nodesLayer.replaceChildren(nodeFragment);
+
+    const edgeFragment = document.createDocumentFragment();
+    for (const edge of edges) {
+      const element = this.createEdgeElement(edge);
+      this.edgeEls.set(edge.id, element);
+      edgeFragment.appendChild(element);
+    }
+    this.edgeLayer.replaceChildren(edgeFragment);
+
+    this.emptyHint.classList.toggle('hidden', nodes.length > 0);
+    this.renderSelection();
+    this.renderRun();
+    this.updateStatus();
+    this.drawMinimap();
+  }
+
+  createNodeElement(node) {
+    const manifest = this.store.manifestFor(node.type);
+    const element = makeElement('div', `node ${categoryClass(manifest.category)}`);
+    if (manifest.missing) element.classList.add('missing');
+    element.dataset.id = node.id;
+    element.style.left = `${node.x}px`;
+    element.style.top = `${node.y}px`;
+    element.style.setProperty('--cat', catColor(manifest.category));
+
+    element.appendChild(makeElement('div', 'node-accent')).style.background = catColor(manifest.category);
+
+    const head = makeElement('div', 'node-head');
+    const icon = makeElement('div', 'node-icon', manifest.icon || '◆');
+    const copy = makeElement('div', 'node-head-copy');
+    const title = makeElement('div', 'node-title', node.label || manifest.name || node.type);
+    title.title = node.label || manifest.name || node.type;
+    const type = makeElement('div', 'node-type', node.type);
+    copy.append(title, type);
+    const dot = makeElement('span', 'node-status-dot');
+    head.append(icon, copy, dot);
+    element.appendChild(head);
+
+    const desc = makeElement('div', 'node-desc', truncate(manifest.description || '尚无描述', 74));
+    element.appendChild(desc);
+
+    if (manifest.missing) {
+      const badge = makeElement('span', 'node-badge', '未安装');
+      element.appendChild(badge);
+    }
+
+    const inputs = portList(manifest, 'in');
+    inputs.forEach((port, index) => {
+      element.appendChild(this.createPort(node, port, 'in', index, inputs.length));
+    });
+    const outputs = portList(manifest, 'out');
+    outputs.forEach((port, index) => {
+      element.appendChild(this.createPort(node, port, 'out', index, outputs.length));
+    });
+    return element;
+  }
+
+  createPort(node, port, direction, index, count) {
+    const element = makeElement(
+      'div',
+      `port port-${direction}`,
+    );
+    element.dataset.node = node.id;
+    element.dataset.port = port.name;
+    element.dataset.direction = direction;
+    element.dataset.type = port.type;
+    element.style.top = `${portY(index, count) - 6}px`;
+    element.title = `${port.label || port.name} · ${port.type}`;
+    const label = makeElement('span', 'port-label', port.label || port.name);
+    element.appendChild(label);
+    return element;
+  }
+
+  createEdgeElement(edge) {
+    const group = document.createElementNS(SVG_NS, 'g');
+    group.classList.add('edge');
+    group.dataset.id = edge.id;
+    const hit = document.createElementNS(SVG_NS, 'path');
+    hit.classList.add('edge-hit');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.classList.add('edge-path');
+    path.setAttribute('marker-end', 'url(#arrow)');
+    const title = document.createElementNS(SVG_NS, 'title');
+    const source = this.store.nodeById(edge.source);
+    const target = this.store.nodeById(edge.target);
+    title.textContent = `${source?.label || edge.source} → ${target?.label || edge.target}`;
+    group.append(title, hit, path);
+    this.updateEdgeElement(group, edge);
+    return group;
+  }
+
+  updateEdgeElement(group, edge) {
+    const path = this.getEdgePathData(edge);
+    group.querySelector('.edge-path').setAttribute('d', path);
+    group.querySelector('.edge-hit').setAttribute('d', path);
+    group.classList.toggle('selected', this.store.state.selection.edgeId === edge.id);
+  }
+
+  getEdgePathData(edge) {
+    const source = this.store.nodeById(edge.source);
+    const target = this.store.nodeById(edge.target);
+    if (!source || !target) return '';
+    const sourceManifest = this.store.manifestFor(source.type);
+    const targetManifest = this.store.manifestFor(target.type);
+    const outputs = portList(sourceManifest, 'out');
+    const inputs = portList(targetManifest, 'in');
+    const outIndex = Math.max(0, outputs.findIndex((port) => port.name === edge.source_port));
+    const inIndex = Math.max(0, inputs.findIndex((port) => port.name === edge.target_port));
+    const x1 = source.x + NODE_W;
+    const y1 = source.y + portY(outIndex, Math.max(outputs.length, 1));
+    const x2 = target.x;
+    const y2 = target.y + portY(inIndex, Math.max(inputs.length, 1));
+    return edgePath(x1, y1, x2, y2);
+  }
+
+  renderView() {
+    const { x, y, zoom } = this.store.state.view;
+    this.world.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+    this.grid.style.backgroundSize = `${GRID * zoom}px ${GRID * zoom}px`;
+    this.grid.style.backgroundPosition = `${x}px ${y}px`;
+    this.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    this.drawMinimap();
+  }
+
+  renderSelection() {
+    const { nodeId, edgeId } = this.store.state.selection;
+    for (const [id, element] of this.nodeEls) {
+      element.classList.toggle('selected', id === nodeId);
+    }
+    for (const [id, element] of this.edgeEls) {
+      element.classList.toggle('selected', id === edgeId);
+    }
+  }
+
+  renderRun() {
+    const run = this.store.activeRun();
+    for (const [id, element] of this.nodeEls) {
+      for (const name of ['queued', 'running', 'success', 'failed', 'skipped', 'cancelled']) {
+        element.classList.remove(`status-${name}`);
+      }
+      const status = run?.nodeStates?.[id];
+      if (status) element.classList.add(`status-${status}`);
+      const error = run?.nodeErrors?.[id];
+      if (error) element.title = error;
+    }
+    this.updateStatus();
+    this.drawMinimap();
+  }
+
+  updateStatus() {
+    const { nodes, edges, activeRunId } = this.store.state;
+    const run = this.store.activeRun();
+    if (!nodes.length) {
+      this.status.textContent = '就绪';
+    } else if (run && run.status && !['success', 'failed', 'cancelled'].includes(run.status)) {
+      this.status.textContent = `${nodes.length} 个节点 · 运行${run.status === 'running' ? '中' : '排队'}`;
+    } else {
+      this.status.textContent = `${nodes.length} 个节点 · ${edges.length} 条连线`;
+    }
+    this.status.title = activeRunId ? `运行 ${activeRunId}` : '';
+  }
+
+  updateHistoryButtons() {
+    const undo = document.getElementById('btn-undo');
+    const redo = document.getElementById('btn-redo');
+    if (undo) undo.disabled = !this.store.canUndo();
+    if (redo) redo.disabled = !this.store.canRedo();
+  }
+
+  // ------------------------------------------------------------------
+  // 交互
+  // ------------------------------------------------------------------
+  bindEvents() {
+    this.nodesLayer.addEventListener('pointerdown', (event) => this.onNodePointerDown(event));
+    this.edgeLayer.addEventListener('pointerdown', (event) => this.onEdgePointerDown(event));
+    this.canvas.addEventListener('pointerdown', (event) => this.onCanvasPointerDown(event));
+    this.canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    this.canvas.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        this.zoomAt(event.deltaY < 0 ? 1.1 : 1 / 1.1, event.clientX, event.clientY);
+      },
+      { passive: false },
+    );
+    window.addEventListener('pointermove', (event) => this.onPointerMove(event));
+    window.addEventListener('pointerup', (event) => this.onPointerUp(event));
+    window.addEventListener('keydown', (event) => {
+      if (event.code === 'Space' && !event.target.closest('input, textarea, select')) {
+        this.spacePressed = true;
+        this.canvas.style.cursor = 'grab';
+        if (event.target === document.body) event.preventDefault();
+      }
+    });
+    window.addEventListener('keyup', (event) => {
+      if (event.code === 'Space') {
+        this.spacePressed = false;
+        this.canvas.style.cursor = '';
+      }
+      if (event.key === 'Escape') this.cancelConnection();
+    });
+    this.minimap.addEventListener('pointerdown', (event) => this.onMinimapPointerDown(event));
+    const observer = new ResizeObserver(() => this.drawMinimap());
+    observer.observe(this.wrap);
+  }
+
+  bindToolbar() {
+    document.getElementById('btn-fit')?.addEventListener('click', () => this.fitView());
+    document.getElementById('btn-zoom-in')?.addEventListener('click', () => this.zoomAt(1.15));
+    document.getElementById('btn-zoom-out')?.addEventListener('click', () => this.zoomAt(1 / 1.15));
+    document.getElementById('btn-auto-layout')?.addEventListener('click', () => {
+      this.store.autoLayout();
+      requestAnimationFrame(() => this.fitView());
+    });
+    document.getElementById('btn-undo')?.addEventListener('click', () => this.store.undo());
+    document.getElementById('btn-redo')?.addEventListener('click', () => this.store.redo());
+    this.updateHistoryButtons();
+  }
+
+  onNodePointerDown(event) {
+    if (event.button !== 0) return;
+    const port = event.target.closest('.port');
+    const nodeElement = event.target.closest('.node');
+    if (!nodeElement) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const nodeId = nodeElement.dataset.id;
+    const node = this.store.nodeById(nodeId);
+    if (!node) return;
+    if (port && port.dataset.direction === 'out') {
+      this.startConnection(node, port.dataset.port, port);
+      return;
+    }
+    if (port) return;
+    this.store.selectNode(nodeId);
+    this.drag = {
+      nodeId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: node.x,
+      startY: node.y,
+      moved: false,
+      history: false,
+    };
+  }
+
+  onEdgePointerDown(event) {
+    const group = event.target.closest('.edge');
+    if (!group) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.store.selectEdge(group.dataset.id);
+  }
+
+  onCanvasPointerDown(event) {
+    if (event.button !== 0 && event.button !== 1) return;
+    if (event.target.closest('.node') || event.target.closest('.edge')) return;
+    if (event.target.closest('.empty-hint, button, a')) return;
+    event.preventDefault();
+    this.canvas.focus({ preventScroll: true });
+    this.pan = {
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startViewX: this.store.state.view.x,
+      startViewY: this.store.state.view.y,
+      moved: false,
+    };
+    this.canvas.style.cursor = 'grabbing';
+  }
+
+  startConnection(node, sourcePort, portElement) {
+    const manifest = this.store.manifestFor(node.type);
+    const outputs = portList(manifest, 'out');
+    const index = Math.max(0, outputs.findIndex((port) => port.name === sourcePort));
+    const startX = node.x + NODE_W;
+    const startY = node.y + portY(index, Math.max(outputs.length, 1));
+    this.connection = {
+      source: node.id,
+      sourcePort,
+      startX,
+      startY,
+      targetElement: null,
+    };
+    portElement.classList.add('hover-target');
+    this.preview.setAttribute('d', `M ${startX} ${startY} L ${startX} ${startY}`);
+  }
+
+  cancelConnection() {
+    if (!this.connection) return;
+    const target = this.connection.targetElement;
+    if (target) target.classList.remove('hover-target');
+    this.connection = null;
+    this.preview.setAttribute('d', '');
+  }
+
+  onPointerMove(event) {
+    if (this.drag) {
+      const dx = (event.clientX - this.drag.startClientX) / this.store.state.view.zoom;
+      const dy = (event.clientY - this.drag.startClientY) / this.store.state.view.zoom;
+      if (!this.drag.moved && Math.hypot(dx, dy) < 3) return;
+      if (!this.drag.history) {
+        this.store.pushHistory();
+        this.drag.history = true;
+      }
+      this.drag.moved = true;
+      const node = this.store.nodeById(this.drag.nodeId);
+      if (!node) return;
+      const x = Math.round((this.drag.startX + dx) / SNAP) * SNAP;
+      const y = Math.round((this.drag.startY + dy) / SNAP) * SNAP;
+      this.store.setNodePosition(node.id, x, y);
+      const element = this.nodeEls.get(node.id);
+      if (element) {
+        element.style.left = `${node.x}px`;
+        element.style.top = `${node.y}px`;
+        element.classList.add('dragging');
+      }
+      for (const edge of this.store.state.edges) {
+        if (edge.source === node.id || edge.target === node.id) {
+          const group = this.edgeEls.get(edge.id);
+          if (group) this.updateEdgeElement(group, edge);
+        }
+      }
+      this.drawMinimap();
+      return;
+    }
+    if (this.pan) {
+      const dx = event.clientX - this.pan.startClientX;
+      const dy = event.clientY - this.pan.startClientY;
+      if (!this.pan.moved && Math.hypot(dx, dy) < 3) return;
+      this.pan.moved = true;
+      this.store.setView({ x: this.pan.startViewX + dx, y: this.pan.startViewY + dy });
+      return;
+    }
+    if (this.connection) {
+      const point = this.clientToWorld(event.clientX, event.clientY);
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      const port = hit?.closest?.('.port.port-in');
+      const nodeElement = hit?.closest?.('.node');
+      let target = null;
+      if (port && port.dataset.node !== this.connection.source) {
+        target = { port, nodeId: port.dataset.node, portName: port.dataset.port };
+      } else if (nodeElement && nodeElement.dataset.id !== this.connection.source) {
+        const node = this.store.nodeById(nodeElement.dataset.id);
+        if (node) {
+          const inputs = portList(this.store.manifestFor(node.type), 'in');
+          if (inputs.length) {
+            const targetPort = this.findPortElement(node.id, inputs[0].name, 'in');
+            if (targetPort) target = { port: targetPort, nodeId: node.id, portName: inputs[0].name };
+          }
+        }
+      }
+      if (this.connection.targetElement && (!target || this.connection.targetElement !== target.port)) {
+        this.connection.targetElement.classList.remove('hover-target');
+      }
+      this.connection.targetElement = target?.port || null;
+      if (target) target.port.classList.add('hover-target');
+
+      let endX = point.x;
+      let endY = point.y;
+      if (target) {
+        const targetNode = this.store.nodeById(target.nodeId);
+        const inputs = portList(this.store.manifestFor(targetNode.type), 'in');
+        const index = Math.max(0, inputs.findIndex((portItem) => portItem.name === target.portName));
+        endX = targetNode.x;
+        endY = targetNode.y + portY(index, Math.max(inputs.length, 1));
+      }
+      const dx = Math.max(30, Math.abs(endX - this.connection.startX) * 0.42);
+      this.preview.setAttribute(
+        'd',
+        `M ${this.connection.startX} ${this.connection.startY} C ${this.connection.startX + dx} ${this.connection.startY}, ${endX - dx} ${endY}, ${endX} ${endY}`,
+      );
+    }
+  }
+
+  onPointerUp() {
+    if (this.drag) {
+      const element = this.nodeEls.get(this.drag.nodeId);
+      element?.classList.remove('dragging');
+      if (this.drag.moved) {
+        this.store.emit('graph');
+        this.store.emit('selection');
+      }
+      this.drag = null;
+    }
+    if (this.pan) {
+      if (!this.pan.moved) this.store.clearSelection();
+      this.pan = null;
+      this.canvas.style.cursor = '';
+    }
+    if (this.connection) {
+      const target = this.connection.targetElement;
+      const source = this.connection.source;
+      const sourcePort = this.connection.sourcePort;
+      const targetNodeId = target?.dataset.node;
+      const targetPort = target?.dataset.port;
+      this.cancelConnection();
+      if (target && targetNodeId && targetPort) {
+        const result = this.store.addEdge(source, targetNodeId, sourcePort, targetPort);
+        if (!result.ok) this.notify(result.error, 'warning');
+      }
+    }
+  }
+
+  findPortElement(nodeId, portName, direction) {
+    const node = this.nodeEls.get(nodeId);
+    if (!node) return null;
+    return node.querySelector(`.port-${direction}[data-port="${CSS.escape(portName)}"]`);
+  }
+
+  // ------------------------------------------------------------------
+  // 视图操作
+  // ------------------------------------------------------------------
+  clientToWorld(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const { x, y, zoom } = this.store.state.view;
+    return {
+      x: (clientX - rect.left - x) / zoom,
+      y: (clientY - rect.top - y) / zoom,
+    };
+  }
+
+  zoomAt(factor, clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const { x, y, zoom } = this.store.state.view;
+    const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor));
+    if (Math.abs(nextZoom - zoom) < 0.0001) return;
+    const px = (clientX ?? rect.left + rect.width / 2) - rect.left;
+    const py = (clientY ?? rect.top + rect.height / 2) - rect.top;
+    const worldX = (px - x) / zoom;
+    const worldY = (py - y) / zoom;
+    this.store.setView({
+      zoom: nextZoom,
+      x: px - worldX * nextZoom,
+      y: py - worldY * nextZoom,
+    });
+  }
+
+  fitView() {
+    const nodes = this.store.state.nodes;
+    const rect = this.wrap.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    if (!nodes.length) {
+      this.store.setView({ x: Math.max(60, rect.width / 2 - 600), y: 60, zoom: 1 });
+      return;
+    }
+    const padding = 90;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const node of nodes) {
+      minX = Math.min(minX, node.x);
+      minY = Math.min(minY, node.y);
+      maxX = Math.max(maxX, node.x + NODE_W);
+      maxY = Math.max(maxY, node.y + NODE_H);
+    }
+    const width = Math.max(1, maxX - minX);
+    const height = Math.max(1, maxY - minY);
+    const zoom = Math.min(1.15, Math.max(MIN_ZOOM, Math.min(
+      (rect.width - padding * 2) / width,
+      (rect.height - padding * 2) / height,
+    )));
+    this.store.setView({
+      zoom,
+      x: (rect.width - width * zoom) / 2 - minX * zoom,
+      y: (rect.height - height * zoom) / 2 - minY * zoom,
+    });
+  }
+
+  centerOn(worldX, worldY) {
+    const rect = this.wrap.getBoundingClientRect();
+    const { zoom } = this.store.state.view;
+    this.store.setView({
+      x: rect.width / 2 - worldX * zoom,
+      y: rect.height / 2 - worldY * zoom,
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 小地图
+  // ------------------------------------------------------------------
+  drawMinimap() {
+    if (!this.minimapCanvas) return;
+    const ctx = this.minimapCanvas.getContext('2d');
+    const width = this.minimapCanvas.width;
+    const height = this.minimapCanvas.height;
+    ctx.clearRect(0, 0, width, height);
+    const nodes = this.store.state.nodes;
+    if (!nodes.length) {
+      ctx.fillStyle = 'rgba(148,163,184,.35)';
+      ctx.font = '10px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('暂无节点', width / 2, height / 2);
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const node of nodes) {
+      minX = Math.min(minX, node.x);
+      minY = Math.min(minY, node.y);
+      maxX = Math.max(maxX, node.x + NODE_W);
+      maxY = Math.max(maxY, node.y + NODE_H);
+    }
+    const pad = 10;
+    const scale = Math.min((width - pad * 2) / Math.max(1, maxX - minX), (height - pad * 2) / Math.max(1, maxY - minY));
+    const offsetX = pad + (width - pad * 2 - (maxX - minX) * scale) / 2;
+    const offsetY = pad + (height - pad * 2 - (maxY - minY) * scale) / 2;
+    this.mini = { minX, minY, scale, offsetX, offsetY };
+    const run = this.store.activeRun();
+    for (const node of nodes) {
+      const x = offsetX + (node.x - minX) * scale;
+      const y = offsetY + (node.y - minY) * scale;
+      const w = Math.max(3, NODE_W * scale);
+      const h = Math.max(2, NODE_H * scale);
+      const manifest = this.store.manifestFor(node.type);
+      ctx.fillStyle = catColor(manifest.category);
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, w, h, 2);
+      else ctx.rect(x, y, w, h);
+      ctx.fill();
+      const status = run?.nodeStates?.[node.id];
+      if (status === 'running' || status === 'success' || status === 'failed') {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = status === 'success' ? '#059669' : status === 'failed' ? '#dc2626' : '#2563eb';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    const rect = this.wrap.getBoundingClientRect();
+    const { x, y, zoom } = this.store.state.view;
+    const viewX = -x / zoom;
+    const viewY = -y / zoom;
+    const viewW = rect.width / zoom;
+    const viewH = rect.height / zoom;
+    ctx.strokeStyle = 'rgba(79,70,229,.85)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(
+      offsetX + (viewX - minX) * scale,
+      offsetY + (viewY - minY) * scale,
+      viewW * scale,
+      viewH * scale,
+    );
+    ctx.fillStyle = 'rgba(79,70,229,.08)';
+    ctx.fillRect(
+      offsetX + (viewX - minX) * scale,
+      offsetY + (viewY - minY) * scale,
+      viewW * scale,
+      viewH * scale,
+    );
+  }
+
+  onMinimapPointerDown(event) {
+    if (!this.mini) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = this.minimapCanvas.getBoundingClientRect();
+    const mx = ((event.clientX - rect.left) / rect.width) * this.minimapCanvas.width;
+    const my = ((event.clientY - rect.top) / rect.height) * this.minimapCanvas.height;
+    const worldX = this.mini.minX + (mx - this.mini.offsetX) / this.mini.scale;
+    const worldY = this.mini.minY + (my - this.mini.offsetY) / this.mini.scale;
+    this.centerOn(worldX, worldY);
+  }
+}

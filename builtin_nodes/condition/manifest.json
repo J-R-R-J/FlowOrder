@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "condition",
+  "name": "条件判断",
+  "description": "对上游数据做一次判断，输出 result（布尔）与原始值。后续可用它做数据过滤；分支执行需要结合多个下游节点自行编排。",
+  "category": "逻辑",
+  "icon": "◇",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "ConditionNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"}
+  ],
+  "output_ports": [
+    {"name": "result", "type": "boolean", "label": "结果"},
+    {"name": "value", "type": "any", "label": "原始值"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "field": {
+        "type": "string",
+        "title": "取值路径",
+        "description": "从上游对象中取字段，支持 a.b.c；留空表示使用整个输入。",
+        "default": ""
+      },
+      "operator": {
+        "type": "string",
+        "title": "判断方式",
+        "enum": ["truthy", "equals", "not_equals", "contains", "regex", "gt", "lt"],
+        "default": "truthy"
+      },
+      "value": {
+        "type": "string",
+        "title": "比较值",
+        "description": "truthy 时忽略此项。",
+        "default": ""
+      },
+      "case_sensitive": {
+        "type": "boolean",
+        "title": "区分大小写",
+        "default": false
+      }
+    },
+    "required": []
+  },
+  "requires": {"python": ">=3.10"}
+}

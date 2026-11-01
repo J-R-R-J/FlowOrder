@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>流序 FlowOrder</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 16V5m0 0 4 4m-4-4-4 4M5 19h14"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h9a6 6 0 0 1 6 6"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12h-9a6 6 0 0 0-6 6"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"/></symbol>
+    <symbol id="i-template" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3 20h18L12 4z"/><path d="M12 10v4M12 17v.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></symbol>
+  </svg>
+
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">流</div>
+        <div class="brand-copy">
+          <strong>流序</strong>
+          <span>FlowOrder</span>
+        </div>
+      </div>
+
+      <div class="template-bar">
+        <button id="btn-template-tab" class="btn ghost icon-text" title="打开模板库">
+          <svg class="icon"><use href="#i-template"></use></svg>
+          <span>模板</span>
+        </button>
+        <div class="template-title-wrap">
+          <input id="template-name" class="template-name" value="未命名流程" spellcheck="false" aria-label="流程名称">
+          <span id="dirty-dot" class="dirty-dot" title="有未保存的修改" hidden></span>
+        </div>
+        <button id="btn-save" class="btn subtle" title="保存模板 (Ctrl+S)">
+          <svg class="icon"><use href="#i-save"></use></svg>
+          <span>保存</span>
+        </button>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-new" class="btn ghost" title="新建流程">新建</button>
+        <button id="btn-import" class="btn ghost" title="导入 JSON 模板">
+          <svg class="icon"><use href="#i-import"></use></svg>
+          <span class="hide-narrow">导入</span>
+        </button>
+        <button id="btn-export" class="btn ghost" title="导出 JSON 模板">
+          <svg class="icon"><use href="#i-export"></use></svg>
+          <span class="hide-narrow">导出</span>
+        </button>
+        <span class="topbar-divider"></span>
+        <button id="btn-run" class="btn primary" title="运行当前流程 (Ctrl+Enter)">
+          <svg class="icon"><use href="#i-play"></use></svg>
+          <span>运行</span>
+        </button>
+        <button id="btn-stop" class="btn danger" disabled title="停止当前运行">
+          <svg class="icon"><use href="#i-stop"></use></svg>
+          <span class="hide-narrow">停止</span>
+        </button>
+        <button id="btn-theme" class="btn icon-only ghost" title="切换主题">
+          <svg class="icon"><use href="#i-moon"></use></svg>
+        </button>
+        <button id="btn-settings" class="btn icon-only ghost" title="设置">
+          <svg class="icon"><use href="#i-settings"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="panel left-panel">
+        <div class="panel-tabs">
+          <button class="panel-tab active" data-left-tab="nodes">节点</button>
+          <button class="panel-tab" data-left-tab="templates">模板</button>
+        </div>
+        <div id="left-nodes" class="panel-body">
+          <label class="search-box">
+            <svg class="icon"><use href="#i-search"></use></svg>
+            <input id="palette-search" type="search" placeholder="搜索节点…" autocomplete="off">
+          </label>
+          <div id="palette" class="palette"></div>
+        </div>
+        <div id="left-templates" class="panel-body hidden">
+          <div id="template-list" class="template-list"></div>
+        </div>
+        <div class="panel-footer">
+          <span id="palette-count">0 个节点</span>
+          <button id="btn-reload-plugins" class="link-btn" title="重新扫描用户节点目录">
+            <svg class="icon"><use href="#i-refresh"></use></svg>
+            重载
+          </button>
+        </div>
+      </aside>
+
+      <section id="canvas-wrap" class="canvas-wrap">
+        <div id="canvas" class="canvas" tabindex="0">
+          <div id="grid" class="grid"></div>
+          <div id="world" class="world">
+            <svg id="edges" class="edges" width="1" height="1" aria-hidden="true">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 L10 5 L0 10 z" class="arrow-head"></path>
+                </marker>
+                <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 L10 5 L0 10 z" class="arrow-head active"></path>
+                </marker>
+              </defs>
+              <g id="edge-layer"></g>
+              <path id="connection-preview" class="connection-preview" d=""></path>
+            </svg>
+            <div id="nodes-layer" class="nodes-layer"></div>
+          </div>
+        </div>
+
+        <div class="canvas-toolbar">
+          <button id="btn-fit" class="tool-btn" title="适应画布 (F)">
+            <svg class="icon"><use href="#i-fit"></use></svg>
+          </button>
+          <div class="zoom-group">
+            <button id="btn-zoom-out" class="tool-btn" title="缩小">−</button>
+            <span id="zoom-label">100%</span>
+            <button id="btn-zoom-in" class="tool-btn" title="放大">+</button>
+          </div>
+          <button id="btn-auto-layout" class="tool-btn" title="自动布局">
+            <svg class="icon"><use href="#i-layout"></use></svg>
+          </button>
+          <span class="tool-divider"></span>
+          <button id="btn-undo" class="tool-btn" title="撤销 (Ctrl+Z)" disabled>
+            <svg class="icon"><use href="#i-undo"></use></svg>
+          </button>
+          <button id="btn-redo" class="tool-btn" title="重做 (Ctrl+Y)" disabled>
+            <svg class="icon"><use href="#i-redo"></use></svg>
+          </button>
+        </div>
+
+        <div id="minimap" class="minimap" title="点击定位">
+          <canvas id="minimap-canvas" width="180" height="118"></canvas>
+        </div>
+
+        <div id="empty-hint" class="empty-hint">
+          <div class="empty-mark">
+            <svg class="icon"><use href="#i-bolt"></use></svg>
+          </div>
+          <h2>把想法连成流程</h2>
+          <p>从左侧拖入节点开始，或打开一个模板。</p>
+          <button id="btn-empty-template" class="btn subtle">打开模板库</button>
+        </div>
+
+        <div id="drop-overlay" class="drop-overlay">
+          <svg class="icon"><use href="#i-import"></use></svg>
+          <span>松开以导入模板 JSON</span>
+        </div>
+
+        <div id="canvas-status" class="canvas-status">就绪</div>
+        <div id="ws-status" class="ws-status" title="WebSocket 连接状态">
+          <span class="ws-dot"></span>
+          <span id="ws-label">连接中</span>
+        </div>
+      </section>
+
+      <aside class="panel right-panel">
+        <div class="panel-tabs">
+          <button class="panel-tab active" data-right-tab="inspect">属性</button>
+          <button class="panel-tab" data-right-tab="run">运行</button>
+        </div>
+        <div id="inspector" class="panel-body inspector"></div>
+        <div id="run-panel" class="panel-body run-panel hidden"></div>
+      </aside>
+    </main>
+
+    <footer id="logbar" class="logbar">
+      <div class="logbar-head">
+        <div class="logbar-title">
+          <button id="btn-log-toggle" class="log-toggle" title="收起/展开日志">
+            <svg class="icon"><use href="#i-chevron"></use></svg>
+          </button>
+          <span>日志</span>
+          <span id="log-count" class="badge">0</span>
+          <span id="run-summary" class="run-summary"></span>
+        </div>
+        <div class="logbar-actions">
+          <select id="log-level" class="mini-select" aria-label="日志级别">
+            <option value="all">全部级别</option>
+            <option value="info">信息</option>
+            <option value="warning">警告</option>
+            <option value="error">错误</option>
+            <option value="debug">调试</option>
+          </select>
+          <select id="log-run" class="mini-select" aria-label="运行">
+            <option value="">当前运行</option>
+          </select>
+          <label class="check-label"><input type="checkbox" id="log-autoscroll" checked> 自动滚动</label>
+          <button id="btn-clear-log" class="link-btn">清空</button>
+        </div>
+      </div>
+      <div id="log-list" class="log-list" role="log" aria-live="polite"></div>
+    </footer>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <div id="modal-root" class="modal-root"></div>
+  <input id="file-input" type="file" accept=".json,application/json" hidden>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "hello_flow",
+  "name": "你好，流序",
+  "description": "最小闭环：开始 → 日志 → 结束。用来确认画布、运行与日志面板都工作正常。",
+  "variables": {
+    "greeting": "你好，流序 FlowOrder"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "label": "开始",
+      "params": {"payload": "{\"from\": \"example\"}"},
+      "x": 80,
+      "y": 180
+    },
+    {
+      "id": "log",
+      "type": "log",
+      "label": "打印问候",
+      "params": {"message": "{{greeting}}", "level": "info"},
+      "x": 400,
+      "y": 180
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "label": "结束",
+      "params": {"keep_input": true},
+      "x": 720,
+      "y": 180
+    }
+  ],
+  "edges": [
+    {"id": "e-start-log", "source": "start", "target": "log", "source_port": "trigger", "target_port": "input"},
+    {"id": "e-log-end", "source": "log", "target": "end", "source_port": "value", "target_port": "input"}
+  ]
+}

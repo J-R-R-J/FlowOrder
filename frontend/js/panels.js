@@ -1,0 +1,1343 @@
+/* 面板：节点库、模板库、属性检查器、运行历史、日志、设置与弹窗。 */
+
+import { api } from './api.js';
+import {
+  categoryClass,
+  formatDateTime,
+  formatDuration,
+  formatTime,
+  escapeHtml,
+  truncate,
+} from './model.js';
+
+const STATUS_TEXT = {
+  queued: '排队',
+  running: '运行中',
+  cancelling: '取消中',
+  success: '成功',
+  failed: '失败',
+  cancelled: '已取消',
+  skipped: '跳过',
+  idle: '空闲',
+};
+
+const LEVEL_TEXT = {
+  debug: 'DEBUG',
+  info: 'INFO',
+  warning: 'WARN',
+  error: 'ERROR',
+};
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(text, className = 'btn', onClick) {
+  const node = el('button', className, text);
+  node.type = 'button';
+  if (onClick) node.addEventListener('click', onClick);
+  return node;
+}
+
+function statusPill(status) {
+  const node = el('span', `status-pill ${status || 'idle'}`, STATUS_TEXT[status] || status || '未知');
+  return node;
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(2)} MB`;
+  return `${(value / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function parseJSON(text) {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+export class Panels {
+  constructor(store, options = {}) {
+    this.store = store;
+    this.options = options;
+    this.searchTerm = '';
+    this.logTimer = null;
+    this.runSelectKey = '';
+    this.palette = document.getElementById('palette');
+    this.paletteSearch = document.getElementById('palette-search');
+    this.paletteCount = document.getElementById('palette-count');
+    this.templateList = document.getElementById('template-list');
+    this.inspector = document.getElementById('inspector');
+    this.runPanel = document.getElementById('run-panel');
+    this.logList = document.getElementById('log-list');
+    this.logCount = document.getElementById('log-count');
+    this.logLevel = document.getElementById('log-level');
+    this.logRun = document.getElementById('log-run');
+    this.logAutoscroll = document.getElementById('log-autoscroll');
+    this.runSummary = document.getElementById('run-summary');
+    this.appShell = document.getElementById('app');
+    this.logbar = document.getElementById('logbar');
+    this.modalRoot = document.getElementById('modal-root');
+    this.toastContainer = document.getElementById('toast-container');
+    this.bind();
+    this.subscribe();
+    this.renderAll();
+  }
+
+  // ------------------------------------------------------------------
+  subscribe() {
+    this.store.on('manifests', () => {
+      this.renderPalette();
+      this.renderInspector();
+    });
+    this.store.on('plugins', () => this.renderPalette());
+    this.store.on('templates', () => this.renderTemplates());
+    this.store.on('graph', () => this.renderInspector());
+    this.store.on('selection', () => this.renderInspector());
+    this.store.on('run', () => {
+      this.renderRunPanel();
+      this.updateNodeRuntime();
+      this.renderRunSelect();
+      this.renderRunSummary();
+    });
+    this.store.on('run-history', () => {
+      this.renderRunPanel();
+      this.renderRunSelect();
+      this.renderRunSummary();
+    });
+    this.store.on('log', () => this.scheduleLogs());
+    this.store.on('logs-clear', () => this.renderLogs());
+    this.store.on('ui', () => {
+      this.syncUi();
+      this.renderLogs();
+    });
+    this.store.on('connection', () => this.renderRunSummary());
+  }
+
+  bind() {
+    this.paletteSearch?.addEventListener('input', () => {
+      this.searchTerm = this.paletteSearch.value.trim().toLowerCase();
+      this.renderPalette();
+    });
+
+    document.querySelectorAll('[data-left-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => this.store.setLeftTab(tab.dataset.leftTab));
+    });
+    document.querySelectorAll('[data-right-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => this.store.setRightTab(tab.dataset.rightTab));
+    });
+    document.getElementById('btn-template-tab')?.addEventListener('click', () => {
+      this.store.setLeftTab('templates');
+    });
+    document.getElementById('btn-empty-template')?.addEventListener('click', () => {
+      this.store.setLeftTab('templates');
+    });
+
+    this.templateList.addEventListener('click', (event) => {
+      const deleteButton = event.target.closest('[data-delete-template]');
+      if (deleteButton) {
+        event.stopPropagation();
+        this.deleteTemplate(deleteButton.dataset.deleteTemplate);
+        return;
+      }
+      const card = event.target.closest('[data-template-id]');
+      if (card) this.options.onLoadTemplate?.(card.dataset.templateId);
+    });
+
+    this.logLevel?.addEventListener('change', () => {
+      this.store.setUi({ logLevel: this.logLevel.value });
+    });
+    this.logRun?.addEventListener('change', () => {
+      this.store.setUi({ logRun: this.logRun.value });
+    });
+    this.logAutoscroll?.addEventListener('change', () => {
+      this.store.setUi({ autoscroll: this.logAutoscroll.checked });
+    });
+    document.getElementById('btn-clear-log')?.addEventListener('click', () => {
+      const runId = this.store.state.ui.logRun || this.store.state.activeRunId || '';
+      this.store.clearLogs(runId);
+      this.toast('日志已清空', 'info');
+    });
+    document.getElementById('btn-log-toggle')?.addEventListener('click', () => {
+      this.store.setUi({ logCollapsed: !this.store.state.ui.logCollapsed });
+    });
+
+    document.getElementById('btn-reload-plugins')?.addEventListener('click', () => {
+      this.options.onReloadPlugins?.();
+    });
+
+    this.inspector.addEventListener('click', (event) => {
+      const action = event.target.closest('[data-action]');
+      if (!action) return;
+      const nodeId = this.store.state.selection.nodeId;
+      if (action.dataset.action === 'delete-node' && nodeId) {
+        this.store.deleteNode(nodeId);
+      } else if (action.dataset.action === 'duplicate-node' && nodeId) {
+        this.store.duplicateNode(nodeId);
+      } else if (action.dataset.action === 'delete-edge') {
+        const edgeId = this.store.state.selection.edgeId;
+        if (edgeId) this.store.deleteEdge(edgeId);
+      } else if (action.dataset.action === 'copy-id' && nodeId) {
+        navigator.clipboard?.writeText(nodeId).then(
+          () => this.toast('节点 ID 已复制', 'success'),
+          () => this.toast('复制失败', 'error'),
+        );
+      } else if (action.dataset.action === 'show-templates') {
+        this.store.setLeftTab('templates');
+      }
+    });
+
+    this.runPanel.addEventListener('click', (event) => {
+      const cancel = event.target.closest('[data-cancel-run]');
+      if (cancel) {
+        this.options.onCancelRun?.(cancel.dataset.cancelRun);
+        return;
+      }
+      const logButton = event.target.closest('[data-show-run-logs]');
+      if (logButton) {
+        this.store.setUi({ logRun: logButton.dataset.showRunLogs, logCollapsed: false, autoscroll: true });
+        this.store.setRightTab('run');
+        return;
+      }
+      const rerun = event.target.closest('[data-rerun]');
+      if (rerun) {
+        this.options.onRerun?.();
+        return;
+      }
+      const refresh = event.target.closest('[data-refresh-runs]');
+      if (refresh) {
+        this.options.onRefreshRuns?.();
+        return;
+      }
+      const card = event.target.closest('[data-run-id]');
+      if (card) {
+        this.store.setActiveRun(card.dataset.runId);
+        this.store.setRightTab('run');
+        this.options.onActivateRun?.(card.dataset.runId);
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------
+  renderAll() {
+    this.renderPalette();
+    this.renderTemplates();
+    this.renderInspector();
+    this.renderRunPanel();
+    this.renderRunSelect();
+    this.renderLogs();
+    this.renderRunSummary();
+    this.syncUi();
+  }
+
+  syncUi() {
+    const ui = this.store.state.ui;
+    document.querySelectorAll('[data-left-tab]').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.leftTab === ui.leftTab);
+    });
+    document.getElementById('left-nodes')?.classList.toggle('hidden', ui.leftTab !== 'nodes');
+    document.getElementById('left-templates')?.classList.toggle('hidden', ui.leftTab !== 'templates');
+    document.querySelectorAll('[data-right-tab]').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.rightTab === ui.rightTab);
+    });
+    this.inspector.classList.toggle('hidden', ui.rightTab !== 'inspect');
+    this.runPanel.classList.toggle('hidden', ui.rightTab !== 'run');
+    this.logbar.classList.toggle('collapsed', ui.logCollapsed);
+    this.appShell.classList.toggle('log-collapsed', ui.logCollapsed);
+    if (this.logLevel) this.logLevel.value = ui.logLevel;
+    if (this.logAutoscroll) this.logAutoscroll.checked = ui.autoscroll;
+    if (this.logRun && this.logRun.value !== ui.logRun) this.logRun.value = ui.logRun;
+  }
+
+  // ------------------------------------------------------------------
+  // 节点库
+  // ------------------------------------------------------------------
+  renderPalette() {
+    if (!this.palette) return;
+    const manifests = this.store.state.manifests || [];
+    const term = this.searchTerm;
+    const filtered = manifests.filter((manifest) => {
+      if (!term) return true;
+      return [manifest.name, manifest.id, manifest.description, manifest.category]
+        .join(' ')
+        .toLowerCase()
+        .includes(term);
+    });
+    const groups = new Map();
+    for (const manifest of filtered) {
+      const category = manifest.category || '其他';
+      if (!groups.has(category)) groups.set(category, []);
+      groups.get(category).push(manifest);
+    }
+    const order = ['基础', '网络', '逻辑', '工具', '数据', '其他'];
+    const fragment = document.createDocumentFragment();
+    for (const category of order) {
+      const items = groups.get(category);
+      if (!items?.length) continue;
+      const group = el('div', 'palette-group');
+      group.appendChild(el('div', 'palette-group-title', category));
+      items.sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN'));
+      for (const manifest of items) {
+        const item = el('div', `palette-item ${categoryClass(manifest.category)}`);
+        item.draggable = true;
+        item.dataset.type = manifest.id;
+        item.title = `${manifest.name}\n${manifest.description || ''}`;
+        item.innerHTML = `
+          <div class="p-icon">${escapeHtml(manifest.icon || '◆')}</div>
+          <div class="p-copy">
+            <div class="p-name">${escapeHtml(manifest.name || manifest.id)}</div>
+            <div class="p-desc">${escapeHtml(truncate(manifest.description || manifest.id, 66))}</div>
+          </div>
+        `;
+        item.addEventListener('dragstart', (event) => {
+          event.dataTransfer.setData('application/x-floworder-node', manifest.id);
+          event.dataTransfer.setData('text/plain', manifest.id);
+          event.dataTransfer.effectAllowed = 'copy';
+        });
+        item.addEventListener('click', () => this.options.onAddNode?.(manifest.id));
+        group.appendChild(item);
+      }
+      fragment.appendChild(group);
+    }
+    const failures = (this.store.state.plugins || []).filter((item) => !item.loaded);
+    if (failures.length) {
+      const warning = el('div', 'warn-note');
+      warning.textContent = `${failures.length} 个节点插件未能加载，详见设置。`;
+      fragment.appendChild(warning);
+    }
+    if (!fragment.childNodes.length) {
+      fragment.appendChild(el('div', 'palette-empty', '没有匹配的节点'));
+    }
+    this.palette.replaceChildren(fragment);
+    if (this.paletteCount) this.paletteCount.textContent = `${manifests.length} 个节点类型`;
+  }
+
+  // ------------------------------------------------------------------
+  // 模板库
+  // ------------------------------------------------------------------
+  renderTemplates() {
+    if (!this.templateList) return;
+    const { templates, template } = this.store.state;
+    if (!templates.length) {
+      this.templateList.replaceChildren(el('div', 'palette-empty', '还没有模板'));
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const item of templates) {
+      const card = el('div', 'template-card');
+      card.dataset.templateId = item.id;
+      if (template.id === item.id) card.classList.add('active');
+      const title = el('h4', '', item.name || item.id);
+      const desc = el('p', '', item.description || '无描述');
+      const meta = el('div', 't-meta');
+      const source = el('span', 't-source', item.source === 'user' ? '用户' : '内置');
+      const counts = el('span', '', `${item.node_count} 个节点`);
+      meta.append(source, counts);
+      card.append(title, desc, meta);
+      if (item.source === 'user') {
+        const deleteButton = el('button', 'icon-btn danger', '×');
+        deleteButton.type = 'button';
+        deleteButton.dataset.deleteTemplate = item.id;
+        deleteButton.title = '删除这个用户模板';
+        deleteButton.style.position = 'absolute';
+        deleteButton.style.right = '6px';
+        deleteButton.style.top = '6px';
+        card.style.position = 'relative';
+        card.appendChild(deleteButton);
+      }
+      fragment.appendChild(card);
+    }
+    this.templateList.replaceChildren(fragment);
+  }
+
+  async deleteTemplate(id) {
+    const ok = await this.confirm('删除模板', '只会删除用户模板，内置模板不受影响。确定继续？', {
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteTemplate(id);
+      this.toast('模板已删除', 'success');
+      this.options.onRefreshTemplates?.();
+    } catch (error) {
+      this.toast(error.message || '删除失败', 'error');
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 属性检查器
+  // ------------------------------------------------------------------
+  renderInspector() {
+    if (!this.inspector) return;
+    const { nodeId, edgeId } = this.store.state.selection;
+    if (nodeId) {
+      const node = this.store.nodeById(nodeId);
+      if (node) {
+        this.renderNodeInspector(node);
+        return;
+      }
+      this.store.clearSelection();
+    }
+    if (edgeId) {
+      const edge = this.store.edgeById(edgeId);
+      if (edge) {
+        this.renderEdgeInspector(edge);
+        return;
+      }
+      this.store.clearSelection();
+    }
+    this.renderTemplateInspector();
+  }
+
+  renderNodeInspector(node) {
+    const manifest = this.store.manifestFor(node.type);
+    const fragment = document.createDocumentFragment();
+
+    const head = el('div', 'inspector-node-head');
+    const icon = el('div', `node-icon ${categoryClass(manifest.category)}`, manifest.icon || '◆');
+    icon.style.width = '34px';
+    icon.style.height = '34px';
+    icon.style.fontSize = '15px';
+    const headCopy = el('div');
+    headCopy.style.minWidth = '0';
+    headCopy.style.flex = '1';
+    headCopy.appendChild(el('h2', '', node.label || manifest.name || node.type));
+    const type = el('div', 'node-type', node.type);
+    headCopy.appendChild(type);
+    head.append(icon, headCopy);
+    const duplicate = el('button', 'icon-btn', '⧉');
+    duplicate.type = 'button';
+    duplicate.dataset.action = 'duplicate-node';
+    duplicate.title = '复制节点';
+    const remove = el('button', 'icon-btn danger', '×');
+    remove.type = 'button';
+    remove.dataset.action = 'delete-node';
+    remove.title = '删除节点';
+    head.append(duplicate, remove);
+    fragment.appendChild(head);
+
+    if (manifest.missing) {
+      fragment.appendChild(
+        el('div', 'warn-note', `节点类型「${node.type}」尚未安装。参数会保留，安装对应插件后即可运行。`),
+      );
+    } else if (manifest.description) {
+      fragment.appendChild(el('p', 'inspector-desc', manifest.description));
+    }
+
+    const idRow = el('div', 'node-id-row');
+    idRow.appendChild(el('span', '', node.id));
+    const copy = el('button', 'icon-btn', '复制');
+    copy.type = 'button';
+    copy.dataset.action = 'copy-id';
+    copy.style.fontSize = '9px';
+    copy.style.width = 'auto';
+    copy.style.padding = '0 5px';
+    copy.title = '复制节点 ID';
+    idRow.appendChild(copy);
+    fragment.appendChild(idRow);
+
+    const nameSection = el('div', 'inspector-section');
+    nameSection.appendChild(el('h3', '', '显示名称'));
+    const nameField = el('div', 'field');
+    const nameInput = el('input');
+    nameInput.type = 'text';
+    nameInput.value = node.label || '';
+    nameInput.placeholder = manifest.name || node.type;
+    nameInput.addEventListener('focus', () => this.store.beginEdit());
+    nameInput.addEventListener('input', () => {
+      node.label = nameInput.value;
+      this.store.markDirty();
+    });
+    nameInput.addEventListener('change', () => {
+      this.store.commitEdit();
+      this.store.emit('graph');
+    });
+    nameField.appendChild(nameInput);
+    nameSection.appendChild(nameField);
+    fragment.appendChild(nameSection);
+
+    const paramsSection = el('div', 'inspector-section');
+    paramsSection.appendChild(el('h3', '', '参数'));
+    const form = el('div');
+    this.buildSchemaForm(form, node, manifest);
+    paramsSection.appendChild(form);
+    fragment.appendChild(paramsSection);
+
+    const runtimeSection = el('div', 'inspector-section');
+    runtimeSection.dataset.role = 'node-runtime';
+    this.renderNodeRuntime(runtimeSection, node);
+    fragment.appendChild(runtimeSection);
+
+    const deleteButton = el('button', 'danger-btn', '删除节点');
+    deleteButton.type = 'button';
+    deleteButton.dataset.action = 'delete-node';
+    fragment.appendChild(deleteButton);
+
+    this.inspector.replaceChildren(fragment);
+  }
+
+  buildSchemaForm(container, node, manifest) {
+    const schema = manifest.params_schema || {};
+    const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+    const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const entries = Object.entries(properties);
+    if (!entries.length) {
+      container.appendChild(el('div', 'empty-note', '这个节点没有可配置的参数。'));
+      return;
+    }
+    for (const [key, spec] of entries) {
+      const field = el('div', 'field');
+      const labelRow = el('label');
+      const labelText = el('span', '', spec.title || key);
+      if (required.has(key)) labelText.appendChild(el('span', 'req', '*'));
+      labelRow.appendChild(labelText);
+      field.appendChild(labelRow);
+
+      const control = this.createControl(node, key, spec, required.has(key));
+      field.appendChild(control.element);
+      if (spec.description) field.appendChild(el('div', 'field-desc', spec.description));
+      if (control.error) field.appendChild(control.error);
+      container.appendChild(field);
+    }
+  }
+
+  createControl(node, key, spec, isRequired) {
+    const type = spec.type || 'string';
+    const value = node.params?.[key] ?? spec.default ?? '';
+    const error = el('div', 'field-error');
+    error.classList.add('hidden');
+    const setValue = (next, { commit = false } = {}) => {
+      node.params = { ...(node.params || {}), [key]: next };
+      this.store.setNodeParams(node.id, node.params);
+      this.store.markDirty();
+      if (commit) this.store.commitEdit();
+    };
+
+    if (type === 'boolean') {
+      const wrap = el('label', 'field-check');
+      const input = el('input');
+      input.type = 'checkbox';
+      input.checked = Boolean(value);
+      const text = el('span', '', value ? '开启' : '关闭');
+      input.addEventListener('focus', () => this.store.beginEdit());
+      input.addEventListener('change', () => {
+        if (!this.store.editingSnapshot) this.store.beginEdit();
+        text.textContent = input.checked ? '开启' : '关闭';
+        setValue(input.checked, { commit: true });
+      });
+      wrap.append(input, text);
+      return { element: wrap };
+    }
+
+    if (Array.isArray(spec.enum) && spec.enum.length) {
+      const select = el('select');
+      for (const option of spec.enum) {
+        const nodeOption = el('option', '', String(option));
+        nodeOption.value = String(option);
+        select.appendChild(nodeOption);
+      }
+      if (value !== undefined && value !== null) {
+        select.value = String(value);
+      }
+      select.addEventListener('change', () => {
+        this.store.beginEdit();
+        setValue(select.value, { commit: true });
+      });
+      return { element: select };
+    }
+
+    const isJson = type === 'object' || type === 'array';
+    const isLongText =
+      type === 'string' &&
+      (spec.format === 'textarea' ||
+        ['body', 'headers', 'payload', 'message', 'json', 'description', 'expression'].includes(key));
+    if (isLongText) {
+      const textarea = el('textarea');
+      textarea.rows = key === 'headers' || key === 'body' ? 4 : 3;
+      textarea.value = String(value ?? '');
+      textarea.spellcheck = false;
+      textarea.addEventListener('focus', () => this.store.beginEdit());
+      textarea.addEventListener('input', () => setValue(textarea.value));
+      textarea.addEventListener('change', () => this.store.commitEdit());
+      return { element: textarea };
+    }
+    if (isJson) {
+      const textarea = el('textarea');
+      textarea.rows = 4;
+      textarea.spellcheck = false;
+      textarea.value = JSON.stringify(value ?? (type === 'array' ? [] : {}), null, 2);
+      textarea.addEventListener('focus', () => this.store.beginEdit());
+      textarea.addEventListener('input', () => {
+        const result = parseJSON(textarea.value);
+        if (result.ok) {
+          textarea.classList.remove('invalid');
+          error.classList.add('hidden');
+          setValue(result.value);
+        } else {
+          textarea.classList.add('invalid');
+          error.textContent = `JSON 不合法：${result.error}`;
+          error.classList.remove('hidden');
+        }
+      });
+      textarea.addEventListener('change', () => {
+        if (!textarea.classList.contains('invalid')) this.store.commitEdit();
+      });
+      return { element: textarea, error };
+    }
+    if (type === 'integer' || type === 'number') {
+      const input = el('input');
+      input.type = 'number';
+      if (spec.minimum !== undefined) input.min = String(spec.minimum);
+      if (spec.maximum !== undefined) input.max = String(spec.maximum);
+      input.step = type === 'integer' ? '1' : 'any';
+      input.value = value === null || value === undefined ? '' : String(value);
+      input.addEventListener('focus', () => this.store.beginEdit());
+      input.addEventListener('input', () => {
+        const next = input.value === '' ? null : type === 'integer' ? parseInt(input.value, 10) : parseFloat(input.value);
+        if (next === null || Number.isFinite(next)) setValue(next);
+      });
+      input.addEventListener('change', () => this.store.commitEdit());
+      return { element: input };
+    }
+    const input = el('input');
+    input.type = 'text';
+    input.value = String(value ?? '');
+    if (isRequired) input.required = true;
+    input.addEventListener('focus', () => this.store.beginEdit());
+    input.addEventListener('input', () => setValue(input.value));
+    input.addEventListener('change', () => this.store.commitEdit());
+    return { element: input };
+  }
+
+  renderNodeRuntime(container, node) {
+    container.replaceChildren();
+    container.appendChild(el('h3', '', '本次运行'));
+    const run = this.store.activeRun();
+    if (!run) {
+      container.appendChild(el('div', 'empty-note', '还没有运行。点击顶部“运行”即可。'));
+      return;
+    }
+    const status = run.nodeStates?.[node.id] || 'idle';
+    const row = el('div', 'panel-subhead');
+    row.appendChild(el('span', '', '状态'));
+    row.appendChild(statusPill(status));
+    container.appendChild(row);
+    if (run.nodeDurations?.[node.id] !== undefined) {
+      const duration = el('div', 'node-id-row', `耗时 ${formatDuration(run.nodeDurations[node.id])}`);
+      container.appendChild(duration);
+    }
+    if (run.nodeErrors?.[node.id]) {
+      container.appendChild(el('div', 'run-error', run.nodeErrors[node.id]));
+    }
+    const output = run.nodeOutputs?.[node.id];
+    if (output !== undefined) {
+      const pre = el('pre', 'output-box');
+      pre.textContent = JSON.stringify(output, null, 2)?.slice(0, 6000) || 'null';
+      container.appendChild(pre);
+    } else {
+      container.appendChild(el('div', 'empty-note', '节点完成后在这里显示输出。'));
+    }
+  }
+
+  updateNodeRuntime() {
+    const nodeId = this.store.state.selection.nodeId;
+    if (!nodeId) return;
+    const container = this.inspector.querySelector('[data-role="node-runtime"]');
+    const node = this.store.nodeById(nodeId);
+    if (container && node) this.renderNodeRuntime(container, node);
+  }
+
+  renderEdgeInspector(edge) {
+    const source = this.store.nodeById(edge.source);
+    const target = this.store.nodeById(edge.target);
+    const fragment = document.createDocumentFragment();
+    fragment.appendChild(el('h2', 'inspector-node-head', '连线'));
+    fragment.appendChild(
+      el('p', 'inspector-desc', `${source?.label || edge.source} → ${target?.label || edge.target}`),
+    );
+    const info = el('div', 'kv');
+    info.append(
+      el('span', '', '起点端口'),
+      el('span', '', edge.source_port || '默认输出'),
+      el('span', '', '终点端口'),
+      el('span', '', edge.target_port || '默认输入'),
+      el('span', '', '连线 ID'),
+      el('span', '', edge.id),
+    );
+    fragment.appendChild(info);
+    const remove = el('button', 'danger-btn', '删除连线');
+    remove.type = 'button';
+    remove.dataset.action = 'delete-edge';
+    remove.style.marginTop = '16px';
+    fragment.appendChild(remove);
+    this.inspector.replaceChildren(fragment);
+  }
+
+  renderTemplateInspector() {
+    const { template, nodes, edges } = this.store.state;
+    const fragment = document.createDocumentFragment();
+    const head = el('div', 'inspector-node-head');
+    const mark = el('div', 'node-icon', '流');
+    mark.style.width = '34px';
+    mark.style.height = '34px';
+    mark.style.fontSize = '15px';
+    const headCopy = el('div');
+    headCopy.appendChild(el('h2', '', '流程设置'));
+    headCopy.appendChild(el('div', 'node-type', template.id || '尚未保存'));
+    head.append(mark, headCopy);
+    fragment.appendChild(head);
+    fragment.appendChild(
+      el('p', 'inspector-desc', '选中节点或连线后，这里会变成对应的属性面板。'),
+    );
+
+    const stats = el('div', 'kv');
+    stats.append(
+      el('span', '', '节点'),
+      el('span', '', String(nodes.length)),
+      el('span', '', '连线'),
+      el('span', '', String(edges.length)),
+      el('span', '', '来源'),
+      el('span', '', template.id ? '已保存模板' : '新流程'),
+    );
+    fragment.appendChild(stats);
+
+    const nameSection = el('div', 'inspector-section');
+    nameSection.style.marginTop = '18px';
+    nameSection.appendChild(el('h3', '', '名称'));
+    const nameField = el('div', 'field');
+    const nameInput = el('input');
+    nameInput.type = 'text';
+    nameInput.value = template.name || '';
+    nameInput.addEventListener('focus', () => this.store.beginEdit());
+    nameInput.addEventListener('input', () => this.store.setName(nameInput.value));
+    nameInput.addEventListener('change', () => this.store.commitEdit());
+    nameField.appendChild(nameInput);
+    nameSection.appendChild(nameField);
+
+    const descField = el('div', 'field');
+    descField.appendChild(el('label', '', '描述'));
+    const desc = el('textarea');
+    desc.rows = 3;
+    desc.value = template.description || '';
+    desc.placeholder = '这个流程是做什么的？';
+    desc.addEventListener('focus', () => this.store.beginEdit());
+    desc.addEventListener('input', () => this.store.setDescription(desc.value));
+    desc.addEventListener('change', () => this.store.commitEdit());
+    descField.appendChild(desc);
+    nameSection.appendChild(descField);
+
+    const varsField = el('div', 'field');
+    varsField.appendChild(el('label', '', '流程变量（JSON）'));
+    const vars = el('textarea');
+    vars.rows = 4;
+    vars.spellcheck = false;
+    vars.value = JSON.stringify(template.variables || {}, null, 2);
+    vars.style.fontFamily = 'var(--mono)';
+    const error = el('div', 'field-error hidden');
+    vars.addEventListener('input', () => {
+      const result = parseJSON(vars.value || '{}');
+      if (result.ok && result.value && typeof result.value === 'object' && !Array.isArray(result.value)) {
+        vars.classList.remove('invalid');
+        error.classList.add('hidden');
+        this.store.setVariables(result.value);
+      } else {
+        vars.classList.add('invalid');
+        error.textContent = result.ok ? '流程变量必须是 JSON 对象' : `JSON 不合法：${result.error}`;
+        error.classList.remove('hidden');
+      }
+    });
+    varsField.append(vars, error);
+    nameSection.appendChild(varsField);
+    nameSection.appendChild(
+      el('div', 'field-desc', '变量可在节点参数里用 {{变量名}} 引用；{{env.NAME}} 读取系统环境变量。'),
+    );
+    fragment.appendChild(nameSection);
+
+    const actions = el('div', 'inspector-section');
+    const show = el('button', 'btn subtle', '打开模板库');
+    show.type = 'button';
+    show.dataset.action = 'show-templates';
+    show.style.width = '100%';
+    actions.appendChild(show);
+    fragment.appendChild(actions);
+    this.inspector.replaceChildren(fragment);
+  }
+
+  // ------------------------------------------------------------------
+  // 运行面板
+  // ------------------------------------------------------------------
+  renderRunPanel() {
+    if (!this.runPanel) return;
+    const runs = [...this.store.state.runs.values()].reverse();
+    const active = this.store.activeRun();
+    const fragment = document.createDocumentFragment();
+
+    const head = el('div', 'panel-subhead');
+    head.appendChild(el('h3', '', '运行历史'));
+    const refresh = el('button', 'icon-btn', '↻');
+    refresh.type = 'button';
+    refresh.dataset.refreshRuns = '1';
+    refresh.title = '刷新运行列表';
+    head.appendChild(refresh);
+    fragment.appendChild(head);
+
+    if (!runs.length) {
+      fragment.appendChild(el('div', 'empty-note', '还没有运行记录。'));
+    } else {
+      const list = el('div', 'run-list');
+      for (const run of runs) {
+        const card = el('div', 'run-card');
+        card.dataset.runId = run.run_id;
+        if (active?.run_id === run.run_id) card.classList.add('active');
+        const row = el('div', 'run-card-head');
+        row.appendChild(el('strong', '', run.template_name || '未命名流程'));
+        row.appendChild(statusPill(run.status));
+        card.appendChild(row);
+        const meta = el('div', 'run-card-meta');
+        meta.appendChild(el('span', '', formatDateTime(run.started_at || run.created_at)));
+        meta.appendChild(el('span', '', formatDuration(run.duration_ms)));
+        card.appendChild(meta);
+        list.appendChild(card);
+      }
+      fragment.appendChild(list);
+    }
+
+    if (active) {
+      const detail = el('div', 'run-detail');
+      detail.appendChild(el('h3', '', '当前运行'));
+      const kv = el('div', 'kv');
+      kv.append(
+        el('span', '', 'ID'),
+        el('span', '', active.run_id),
+        el('span', '', '状态'),
+        statusPill(active.status),
+        el('span', '', '开始'),
+        el('span', '', active.started_at ? formatDateTime(active.started_at) : '—'),
+        el('span', '', '耗时'),
+        el('span', '', formatDuration(active.duration_ms)),
+      );
+      detail.appendChild(kv);
+      if (active.error) detail.appendChild(el('div', 'run-error', active.error));
+
+      const nodeStates = Object.entries(active.nodeStates || {});
+      if (nodeStates.length) {
+        const list = el('div', 'node-state-list');
+        for (const [nodeId, status] of nodeStates) {
+          const row = el('div', 'node-state-row');
+          const node = this.store.nodeById(nodeId);
+          row.appendChild(el('span', '', node?.label || this.store.manifestFor(node?.type || nodeId).name || nodeId));
+          row.appendChild(statusPill(status));
+          list.appendChild(row);
+        }
+        detail.appendChild(list);
+      }
+
+      const actions = el('div', 'run-actions');
+      if (['queued', 'running', 'cancelling'].includes(active.status)) {
+        const cancel = button('取消运行', 'btn danger', () => this.options.onCancelRun?.(active.run_id));
+        actions.appendChild(cancel);
+      }
+      const logs = button('查看日志', 'btn subtle', () => {
+        this.store.setUi({ logRun: active.run_id, logCollapsed: false, autoscroll: true });
+      });
+      actions.appendChild(logs);
+      const rerun = button('再运行一次', 'btn subtle', () => this.options.onRerun?.());
+      actions.appendChild(rerun);
+      detail.appendChild(actions);
+      fragment.appendChild(detail);
+    }
+    this.runPanel.replaceChildren(fragment);
+  }
+
+  // ------------------------------------------------------------------
+  // 日志
+  // ------------------------------------------------------------------
+  scheduleLogs() {
+    if (this.logTimer) return;
+    this.logTimer = setTimeout(() => {
+      this.logTimer = null;
+      this.renderLogs();
+    }, 80);
+  }
+
+  currentLogTarget() {
+    const ui = this.store.state.ui;
+    return ui.logRun || this.store.state.activeRunId || '';
+  }
+
+  renderLogs() {
+    if (!this.logList) return;
+    const ui = this.store.state.ui;
+    const target = this.currentLogTarget();
+    const logs = this.store.logsFor(target);
+    const filtered = logs.filter((item) => ui.logLevel === 'all' || item.level === ui.logLevel);
+    const fragment = document.createDocumentFragment();
+    const start = Math.max(0, filtered.length - 700);
+    for (let index = start; index < filtered.length; index += 1) {
+      fragment.appendChild(this.logRow(filtered[index]));
+    }
+    if (!filtered.length) {
+      fragment.appendChild(el('div', 'log-empty', target ? '这次运行还没有日志' : '等待运行日志…'));
+    }
+    this.logList.replaceChildren(fragment);
+    if (this.logCount) this.logCount.textContent = String(filtered.length);
+    if (ui.autoscroll) this.logList.scrollTop = this.logList.scrollHeight;
+    this.renderRunSelect();
+    this.renderRunSummary();
+  }
+
+  logRow(item) {
+    const row = el('div', `log-row level-${item.level || 'info'}`);
+    row.appendChild(el('span', 'l-time', formatTime(item.ts)));
+    row.appendChild(el('span', 'l-level', LEVEL_TEXT[item.level] || String(item.level || 'INFO').toUpperCase()));
+    const node = item.node_id ? this.store.nodeById(item.node_id) : null;
+    const nodeLabel = item.node_id
+      ? node?.label || this.store.manifestFor(node?.type || item.node_id).name || item.node_id
+      : '流程';
+    const nodeCell = el('span', 'l-node', nodeLabel);
+    nodeCell.title = item.node_id || '';
+    row.appendChild(nodeCell);
+    row.appendChild(el('span', 'l-msg', item.message || ''));
+    return row;
+  }
+
+  renderRunSelect() {
+    if (!this.logRun) return;
+    const runs = [...this.store.state.runs.values()].reverse();
+    const key = runs.map((run) => `${run.run_id}:${run.template_name}`).join('|');
+    if (key !== this.runSelectKey) {
+      this.runSelectKey = key;
+      const current = this.store.state.ui.logRun;
+      const fragment = document.createDocumentFragment();
+      const all = el('option', '', '当前运行');
+      all.value = '';
+      fragment.appendChild(all);
+      for (const run of runs) {
+        const option = el('option', '', `${run.template_name || '流程'} · ${run.run_id.slice(-6)}`);
+        option.value = run.run_id;
+        fragment.appendChild(option);
+      }
+      this.logRun.replaceChildren(fragment);
+      this.logRun.value = current;
+    }
+    if (this.logRun.value !== this.store.state.ui.logRun) {
+      this.logRun.value = this.store.state.ui.logRun;
+    }
+  }
+
+  renderRunSummary() {
+    if (!this.runSummary) return;
+    const run = this.store.activeRun();
+    if (!run) {
+      this.runSummary.textContent = this.store.state.connection === 'online' ? '' : '后端未连接';
+      return;
+    }
+    const status = STATUS_TEXT[run.status] || run.status;
+    this.runSummary.textContent = `${run.template_name || '运行'} · ${status}${run.duration_ms ? ` · ${formatDuration(run.duration_ms)}` : ''}`;
+  }
+
+  // ------------------------------------------------------------------
+  // 设置与弹窗
+  // ------------------------------------------------------------------
+  async openSettings() {
+    let configResponse = null;
+    let meta = this.store.state.meta;
+    let storage = null;
+    try {
+      [configResponse, meta] = await Promise.all([api.config(), api.meta()]);
+      this.store.setMeta(meta);
+      this.store.setConfig(configResponse.config);
+    } catch (error) {
+      this.toast(error.message || '无法读取配置', 'error');
+      return;
+    }
+    try {
+      storage = await api.storage();
+    } catch {
+      storage = null;
+    }
+    const config = configResponse.config;
+    const storageConfig = {
+      auto_cleanup: true,
+      retention_days: 7,
+      max_log_mb: 10,
+      ...(config.storage || {}),
+    };
+    const form = el('form', 'settings-grid');
+    const field = (labelText, control, hint, full = false) => {
+      const wrap = el('div', `field${full ? ' settings-full' : ''}`);
+      const label = el('label', '', labelText);
+      wrap.appendChild(label);
+      wrap.appendChild(control);
+      if (hint) wrap.appendChild(el('div', 'field-desc', hint));
+      return wrap;
+    };
+    const port = el('input');
+    port.type = 'number';
+    port.min = '0';
+    port.max = '65535';
+    port.value = String(config.server.port);
+    const portMode = el('select');
+    for (const [value, label] of [['fixed', '固定端口（冲突报错）'], ['auto', '自动递增寻找']]) {
+      const option = el('option', '', label);
+      option.value = value;
+      portMode.appendChild(option);
+    }
+    portMode.value = config.server.port_mode;
+    const width = el('input');
+    width.type = 'number';
+    width.value = String(config.ui.width);
+    const height = el('input');
+    height.type = 'number';
+    height.value = String(config.ui.height);
+    const workers = el('input');
+    workers.type = 'number';
+    workers.min = '1';
+    workers.max = '16';
+    workers.value = String(config.executor.node_workers);
+    const timeout = el('input');
+    timeout.type = 'number';
+    timeout.min = '1';
+    timeout.value = String(config.executor.node_timeout);
+    const onError = el('select');
+    for (const [value, label] of [['abort', '任一节点失败就中止'], ['continue', '失败节点跳过，其他分支继续']]) {
+      const option = el('option', '', label);
+      option.value = value;
+      onError.appendChild(option);
+    }
+    onError.value = config.executor.on_error;
+    const devMode = el('input');
+    devMode.type = 'checkbox';
+    devMode.checked = Boolean(config.dev_mode);
+    const devWrap = el('label', 'field-check');
+    devWrap.append(devMode, el('span', '', '开发模式（监听插件目录并热重载）'));
+
+    form.append(
+      field('服务端口', port, '保存后需要重启应用才会生效；0 表示由系统分配。'),
+      field('端口模式', portMode),
+      field('窗口宽度', width),
+      field('窗口高度', height),
+      field('节点并发数', workers, '单次运行内部最多同时执行的节点数。'),
+      field('节点超时（秒）', timeout),
+      field('失败策略', onError),
+      field('开发模式', devWrap, '生产使用建议关闭。', true),
+    );
+
+    // ---- 数据目录与清理 ------------------------------------------------
+    const storageBox = el('div', 'settings-block settings-full');
+    storageBox.appendChild(el('h4', '', '数据目录与清理'));
+    const dirRow = el('div', 'path-row');
+    const pathInput = el('input');
+    pathInput.type = 'text';
+    pathInput.spellcheck = false;
+    pathInput.value = storage?.root || meta?.data_dir || '';
+    pathInput.title = pathInput.value;
+    const browse = el('button', 'btn subtle', '选择…');
+    browse.type = 'button';
+    const openDir = el('button', 'btn ghost', '打开');
+    openDir.type = 'button';
+    dirRow.append(pathInput, browse, openDir);
+    storageBox.appendChild(dirRow);
+    storageBox.appendChild(
+      el(
+        'div',
+        'field-desc',
+        '迁移采用“复制”，旧目录会保留；切换后需要重启应用。模板与节点插件不会被自动清理。',
+      ),
+    );
+
+    const migrate = el('button', 'btn subtle', '迁移并切换数据目录');
+    migrate.type = 'button';
+    const migrateNote = el('span', 'storage-note', storage?.custom ? '当前使用自定义目录' : '当前使用默认目录');
+    const migrateRow = el('div', 'storage-actions');
+    migrateRow.append(migrate, migrateNote);
+    storageBox.appendChild(migrateRow);
+
+    const statsHost = el('div', 'storage-stats');
+    const renderStats = (data) => {
+      if (!data) {
+        statsHost.replaceChildren(el('div', 'empty-note', '无法读取存储统计'));
+        return;
+      }
+      const items = [
+        ['总计', data.total_bytes],
+        ['日志', data.sections?.logs?.bytes],
+        ['运行', data.sections?.runs?.bytes],
+        ['模板', data.sections?.templates?.bytes],
+        ['节点', data.sections?.nodes?.bytes],
+        ['磁盘可用', data.disk?.free],
+      ];
+      statsHost.replaceChildren(
+        ...items.map(([label, value]) => {
+          const item = el('div', 'stat-item');
+          item.appendChild(el('span', 'stat-label', label));
+          item.appendChild(el('span', 'stat-value', formatBytes(value)));
+          return item;
+        }),
+      );
+    };
+    renderStats(storage);
+    storageBox.appendChild(statsHost);
+
+    const cleanupOptions = el('div', 'settings-grid');
+    const autoCleanup = el('input');
+    autoCleanup.type = 'checkbox';
+    autoCleanup.checked = Boolean(storageConfig.auto_cleanup);
+    const autoWrap = el('label', 'field-check');
+    autoWrap.append(autoCleanup, el('span', '', '启用自动清理（启动时与后台定时）'));
+    const retention = el('input');
+    retention.type = 'number';
+    retention.min = '1';
+    retention.max = '365';
+    retention.value = String(storageConfig.retention_days);
+    const maxLogMb = el('input');
+    maxLogMb.type = 'number';
+    maxLogMb.min = '1';
+    maxLogMb.max = '500';
+    maxLogMb.value = String(storageConfig.max_log_mb);
+    cleanupOptions.append(
+      field('自动清理', autoWrap, '', true),
+      field('保留天数', retention, '超过天数的运行产物、轮转日志与临时文件会被删除。'),
+      field('单个日志上限（MB）', maxLogMb, 'crash.log 超过上限时在启动阶段轮转。'),
+    );
+    storageBox.appendChild(cleanupOptions);
+
+    const cleanupRow = el('div', 'storage-actions');
+    const cleanupButton = el('button', 'btn subtle', '立即清理');
+    cleanupButton.type = 'button';
+    const cleanupNote = el('span', 'storage-note', '只清理日志/运行产物/临时文件');
+    cleanupRow.append(cleanupButton, cleanupNote);
+    storageBox.appendChild(cleanupRow);
+
+    cleanupButton.addEventListener('click', async () => {
+      cleanupButton.disabled = true;
+      cleanupButton.textContent = '清理中…';
+      try {
+        const response = await api.cleanupStorage(false);
+        renderStats(response.storage);
+        const result = response.result || {};
+        cleanupNote.textContent = `已清理 ${result.removed_files || 0} 个文件，释放 ${formatBytes(result.removed_bytes || 0)}`;
+        this.toast('清理完成', 'success');
+      } catch (error) {
+        cleanupNote.textContent = error.message || '清理失败';
+        this.toast(error.message || '清理失败', 'error');
+      } finally {
+        cleanupButton.disabled = false;
+        cleanupButton.textContent = '立即清理';
+      }
+    });
+
+    browse.addEventListener('click', async () => {
+      const bridge = window.pywebview?.api;
+      if (!bridge?.choose_directory) {
+        this.toast('当前环境不支持目录选择，请直接输入路径', 'warning');
+        return;
+      }
+      try {
+        const selected = await bridge.choose_directory();
+        if (selected) pathInput.value = selected;
+      } catch (error) {
+        this.toast(error.message || '选择目录失败', 'error');
+      }
+    });
+    openDir.addEventListener('click', async () => {
+      const bridge = window.pywebview?.api;
+      if (!bridge?.open_data_dir) {
+        this.toast('当前环境不支持直接打开目录', 'warning');
+        return;
+      }
+      try {
+        await bridge.open_data_dir();
+      } catch (error) {
+        this.toast(error.message || '打开目录失败', 'error');
+      }
+    });
+    let migrateArmed = false;
+    let armTimer = null;
+    migrate.addEventListener('click', async () => {
+      const target = pathInput.value.trim();
+      if (!target) {
+        this.toast('请先填写目标目录', 'warning');
+        return;
+      }
+      if (!migrateArmed) {
+        migrateArmed = true;
+        migrate.textContent = '再次点击确认迁移';
+        migrate.classList.add('btn', 'danger');
+        migrate.classList.remove('btn', 'subtle');
+        migrateNote.textContent = '旧目录会保留，不会自动删除';
+        armTimer = setTimeout(() => {
+          migrateArmed = false;
+          migrate.textContent = '迁移并切换数据目录';
+          migrate.classList.add('btn', 'subtle');
+          migrate.classList.remove('btn', 'danger');
+        }, 5000);
+        return;
+      }
+      clearTimeout(armTimer);
+      migrate.disabled = true;
+      migrate.textContent = '迁移中…';
+      try {
+        const result = await api.migrateStorage(target, true);
+        migrateNote.textContent = `已复制 ${result.copied_files || 0} 个文件，重启后生效`;
+        this.toast('数据目录已迁移，请重启应用', 'success');
+        migrate.textContent = '已迁移，等待重启';
+      } catch (error) {
+        migrate.disabled = false;
+        migrate.textContent = '迁移并切换数据目录';
+        migrateNote.textContent = error.message || '迁移失败';
+        this.toast(error.message || '迁移失败', 'error');
+      }
+    });
+
+    form.appendChild(storageBox);
+
+    const info = el('div', 'settings-block settings-full');
+    info.style.marginTop = '14px';
+    info.appendChild(el('h4', '', '运行信息'));
+    const about = el('div', 'about-list');
+    const wsLabel = this.store.state.connection === 'online' ? '已连接' : '未连接';
+    about.append(
+      el('span', '', '版本'),
+      el('span', '', `${meta?.title || '流序 FlowOrder'} ${meta?.version || ''}`),
+      el('span', '', 'Python'),
+      el('span', '', meta?.python || '—'),
+      el('span', '', '节点类型'),
+      el('span', '', String(meta?.node_count ?? this.store.state.manifests.length)),
+      el('span', '', '数据目录'),
+      el('span', 'mono', storage?.root || meta?.data_dir || '—'),
+      el('span', '', '配置文件'),
+      el('span', 'mono', storage?.config_path || configResponse?.config_path || '—'),
+      el('span', '', 'WebSocket'),
+      el('span', '', wsLabel),
+    );
+    info.appendChild(about);
+    form.appendChild(info);
+
+    const footer = [];
+    const reload = button('重载插件', 'btn subtle', () => this.options.onReloadPlugins?.());
+    const cancel = button('关闭', 'btn', () => modal.close());
+    const save = button('保存设置', 'btn primary', async () => {
+      const candidate = JSON.parse(JSON.stringify(config));
+      candidate.server.port = Number(port.value) || 0;
+      candidate.server.port_mode = portMode.value;
+      candidate.ui.width = Number(width.value) || 1440;
+      candidate.ui.height = Number(height.value) || 900;
+      candidate.executor.node_workers = Number(workers.value) || 2;
+      candidate.executor.node_timeout = Number(timeout.value) || 120;
+      candidate.executor.on_error = onError.value;
+      candidate.dev_mode = devMode.checked;
+      candidate.storage = {
+        auto_cleanup: autoCleanup.checked,
+        retention_days: Number(retention.value) || 7,
+        max_log_mb: Number(maxLogMb.value) || 10,
+      };
+      try {
+        const result = await api.saveConfig(candidate);
+        this.store.setConfig(result.config);
+        this.toast('配置已保存；存储清理策略已生效，其余设置重启后生效', 'success');
+        modal.close();
+      } catch (error) {
+        this.toast(error.message || '保存失败', 'error');
+      }
+    });
+    footer.push(reload, cancel, save);
+    const modal = this.showModal({
+      title: '设置',
+      body: form,
+      footer,
+      width: 680,
+    });
+  }
+
+  showModal({ title, body, footer = [], width = 540, onClose } = {}) {
+    this.closeModal();
+    const backdrop = el('div', 'modal-backdrop');
+    const modal = el('div', 'modal');
+    modal.style.width = `min(${width}px, 100%)`;
+    const head = el('div', 'modal-head');
+    head.appendChild(el('h2', '', title));
+    const closeButton = el('button', 'icon-btn', '×');
+    closeButton.type = 'button';
+    closeButton.addEventListener('click', () => close());
+    head.appendChild(closeButton);
+    const bodyElement = el('div', 'modal-body');
+    if (body instanceof Node) bodyElement.appendChild(body);
+    else bodyElement.textContent = String(body || '');
+    const footElement = el('div', 'modal-foot');
+    for (const item of footer) footElement.appendChild(item);
+    modal.append(head, bodyElement, footElement);
+    backdrop.appendChild(modal);
+    this.modalRoot.appendChild(backdrop);
+
+    const onKey = (event) => {
+      if (event.key === 'Escape') close();
+    };
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      if (backdrop.parentNode) backdrop.remove();
+      onClose?.();
+    };
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) close();
+    });
+    document.addEventListener('keydown', onKey);
+    requestAnimationFrame(() => {
+      const focusable = modal.querySelector('input, textarea, select, button');
+      focusable?.focus({ preventScroll: true });
+    });
+    return { close, element: modal, body: bodyElement, footer: footElement };
+  }
+
+  closeModal() {
+    this.modalRoot.replaceChildren();
+  }
+
+  confirm(title, message, { confirmText = '确定', cancelText = '取消', danger = false } = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        modal.close();
+        resolve(value);
+      };
+      const cancel = button(cancelText, 'btn', () => finish(false));
+      const ok = button(confirmText, danger ? 'btn danger' : 'btn primary', () => finish(true));
+      const modal = this.showModal({
+        title,
+        body: el('p', 'modal-note', message),
+        footer: [cancel, ok],
+        width: 420,
+        onClose: () => {
+          if (!settled) {
+            settled = true;
+            resolve(false);
+          }
+        },
+      });
+    });
+  }
+
+  toast(message, type = 'info', timeout = 3200) {
+    if (!this.toastContainer) return;
+    const node = el('div', `toast ${type}`, message);
+    this.toastContainer.appendChild(node);
+    while (this.toastContainer.children.length > 4) {
+      this.toastContainer.firstElementChild?.remove();
+    }
+    setTimeout(() => {
+      node.style.opacity = '0';
+      node.style.transition = 'opacity .18s';
+      setTimeout(() => node.remove(), 220);
+    }, timeout);
+  }
+}

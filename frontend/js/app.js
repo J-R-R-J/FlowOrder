@@ -1,0 +1,532 @@
+/* 应用入口：装配 Store / Canvas / Panels，绑定工具栏、快捷键与 WebSocket。 */
+
+import { api, WSClient } from './api.js';
+import { Canvas } from './canvas.js';
+import { downloadJSON, normalizeTemplate, safeFileStem, validateLocal } from './model.js';
+import { Panels } from './panels.js';
+import { Store } from './store.js';
+
+const store = new Store();
+const notify = (message, type) => panels?.toast(message, type);
+let canvas = null;
+let panels = null;
+let ws = null;
+let lastRunStatus = '';
+let lastConnection = '';
+
+const wsStatus = document.getElementById('ws-status');
+const wsLabel = document.getElementById('ws-label');
+const templateName = document.getElementById('template-name');
+const dirtyDot = document.getElementById('dirty-dot');
+const btnRun = document.getElementById('btn-run');
+const btnStop = document.getElementById('btn-stop');
+const fileInput = document.getElementById('file-input');
+
+// ------------------------------------------------------------------
+// 启动
+// ------------------------------------------------------------------
+async function boot() {
+  applyTheme(localStorage.getItem('floworder.theme') || 'light');
+  canvas = new Canvas(store, { notify });
+  panels = new Panels(store, {
+    canvas,
+    onAddNode: addNodeAtCenter,
+    onLoadTemplate: loadTemplateById,
+    onRefreshTemplates: refreshTemplates,
+    onReloadPlugins: reloadPlugins,
+    onCancelRun: cancelRun,
+    onActivateRun: loadRunDetail,
+    onRefreshRuns: refreshRuns,
+    onRerun: runCurrent,
+  });
+
+  bindToolbar();
+  bindCanvasDrop();
+  bindKeyboard();
+  bindStoreEvents();
+  await loadBootstrap();
+
+  ws = new WSClient({
+    onMessage: handleMessage,
+    onStatus: handleWsStatus,
+  });
+  ws.connect();
+
+  const last = localStorage.getItem('floworder.lastTemplate');
+  if (last) {
+    try {
+      await loadTemplateById(last, { skipConfirm: true, silent: true });
+    } catch {
+      await loadInitialTemplate();
+    }
+  } else {
+    await loadInitialTemplate();
+  }
+  updateRunButtons();
+}
+
+async function loadBootstrap() {
+  try {
+    const [meta, nodes, templates, config, runs] = await Promise.all([
+      api.meta(),
+      api.nodes(),
+      api.templates(),
+      api.config(),
+      api.runs(30),
+    ]);
+    store.setMeta(meta);
+    store.setManifests(nodes.nodes || []);
+    store.setPlugins(nodes.plugins || []);
+    store.setTemplates(templates.templates || []);
+    store.setConfig(config.config);
+    store.setRuns(runs.runs || []);
+    panels.renderAll();
+  } catch (error) {
+    notify(error.message || '无法连接后端', 'error');
+  }
+}
+
+async function loadInitialTemplate() {
+  const templates = store.state.templates;
+  const hello = templates.find((item) => item.id === 'hello_flow') || templates[0];
+  if (hello) {
+    try {
+      await loadTemplateById(hello.id, { skipConfirm: true, silent: true });
+      return;
+    } catch {
+      // 回退到空白流程
+    }
+  }
+  store.newTemplate();
+  panels.renderAll();
+  requestAnimationFrame(() => canvas.fitView());
+}
+
+// ------------------------------------------------------------------
+// 工具栏
+// ------------------------------------------------------------------
+function bindToolbar() {
+  templateName.addEventListener('input', () => {
+    store.setName(templateName.value);
+  });
+  templateName.addEventListener('blur', () => {
+    if (!templateName.value.trim()) {
+      templateName.value = '未命名流程';
+      store.setName(templateName.value);
+    }
+  });
+
+  document.getElementById('btn-new')?.addEventListener('click', newTemplate);
+  document.getElementById('btn-save')?.addEventListener('click', saveTemplate);
+  document.getElementById('btn-import')?.addEventListener('click', () => fileInput.click());
+  document.getElementById('btn-export')?.addEventListener('click', exportTemplate);
+  btnRun?.addEventListener('click', runCurrent);
+  btnStop?.addEventListener('click', cancelRunActive);
+  document.getElementById('btn-settings')?.addEventListener('click', () => panels.openSettings());
+  document.getElementById('btn-theme')?.addEventListener('click', toggleTheme);
+  fileInput?.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (file) await importFile(file);
+  });
+}
+
+function bindStoreEvents() {
+  store.on('template', (template) => {
+    if (document.activeElement !== templateName) {
+      if (templateName.value !== template.name) templateName.value = template.name || '';
+    }
+    document.title = `${template.name || '未命名流程'} · 流序 FlowOrder`;
+  });
+  store.on('dirty', (dirty) => {
+    dirtyDot.hidden = !dirty;
+  });
+  store.on('connection', ({ status }) => {
+    if (!wsStatus) return;
+    wsStatus.classList.toggle('online', status === 'online');
+    wsStatus.classList.toggle('offline', status === 'offline');
+    wsLabel.textContent = status === 'online' ? '已连接' : status === 'connecting' ? '连接中' : '未连接';
+    if (status === 'offline' && lastConnection === 'online') {
+      notify('WebSocket 已断开，正在重连…', 'warning');
+    }
+    lastConnection = status;
+  });
+  store.on('run', () => updateRunButtons());
+  store.on('run-history', () => updateRunButtons());
+}
+
+function bindCanvasDrop() {
+  const wrap = document.getElementById('canvas-wrap');
+  wrap.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    if (event.dataTransfer?.types?.includes('Files')) {
+      wrap.classList.add('dragging-file');
+    }
+    event.dataTransfer.dropEffect = event.dataTransfer?.types?.includes('Files') ? 'copy' : 'copy';
+  });
+  wrap.addEventListener('dragleave', (event) => {
+    if (!wrap.contains(event.relatedTarget)) wrap.classList.remove('dragging-file');
+  });
+  wrap.addEventListener('drop', async (event) => {
+    event.preventDefault();
+    wrap.classList.remove('dragging-file');
+    const file = event.dataTransfer?.files?.[0];
+    if (file) {
+      await importFile(file);
+      return;
+    }
+    const type =
+      event.dataTransfer?.getData('application/x-floworder-node') ||
+      event.dataTransfer?.getData('text/plain');
+    if (type) {
+      const point = canvas.clientToWorld(event.clientX, event.clientY);
+      store.addNode(type, point.x - 118, point.y - 50);
+      canvas.fitView();
+    }
+  });
+}
+
+function bindKeyboard() {
+  document.addEventListener('keydown', (event) => {
+    const tag = event.target?.tagName?.toLowerCase();
+    const editing = tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable;
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      saveTemplate();
+      return;
+    }
+    if (modifier && event.key === 'Enter') {
+      event.preventDefault();
+      runCurrent();
+      return;
+    }
+    if (editing) return;
+    if (modifier && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) store.redo();
+      else store.undo();
+      return;
+    }
+    if (modifier && event.key.toLowerCase() === 'y') {
+      event.preventDefault();
+      store.redo();
+      return;
+    }
+    if (modifier && event.key.toLowerCase() === 'd') {
+      event.preventDefault();
+      if (store.state.selection.nodeId) store.duplicateNode(store.state.selection.nodeId);
+      return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (store.state.selection.nodeId) {
+        event.preventDefault();
+        store.deleteNode(store.state.selection.nodeId);
+      } else if (store.state.selection.edgeId) {
+        event.preventDefault();
+        store.deleteEdge(store.state.selection.edgeId);
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      canvas.cancelConnection();
+      store.clearSelection();
+      return;
+    }
+    if (event.key === 'f' || event.key === 'F') {
+      if (!modifier) canvas.fitView();
+    }
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (store.state.dirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+}
+
+// ------------------------------------------------------------------
+// 模板操作
+// ------------------------------------------------------------------
+async function newTemplate() {
+  if (store.state.dirty) {
+    const ok = await panels.confirm('新建流程', '当前流程有未保存的修改，继续会丢弃这些修改。', {
+      confirmText: '继续新建',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  store.newTemplate();
+  localStorage.removeItem('floworder.lastTemplate');
+  panels.renderAll();
+  document.getElementById('btn-undo').disabled = true;
+  document.getElementById('btn-redo').disabled = true;
+  requestAnimationFrame(() => canvas.fitView());
+  notify('已新建空白流程', 'info');
+}
+
+async function saveTemplate() {
+  const template = store.toTemplate();
+  if (!template.name?.trim()) {
+    template.name = '未命名流程';
+    store.setName(template.name);
+  }
+  try {
+    const response = await api.saveTemplate(template);
+    store.markSaved(response.template);
+    localStorage.setItem('floworder.lastTemplate', response.template.id);
+    notify('模板已保存', 'success');
+    await refreshTemplates();
+  } catch (error) {
+    notify(error.message || '保存失败', 'error');
+  }
+}
+
+async function refreshTemplates() {
+  try {
+    const response = await api.templates();
+    store.setTemplates(response.templates || []);
+  } catch (error) {
+    notify(error.message || '读取模板失败', 'error');
+  }
+}
+
+async function loadTemplateById(id, { skipConfirm = false, silent = false } = {}) {
+  if (!id) return;
+  if (!skipConfirm && store.state.dirty) {
+    const ok = await panels.confirm('打开模板', '当前流程有未保存的修改，继续会丢弃这些修改。', {
+      confirmText: '继续打开',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  const response = await api.template(id);
+  store.loadTemplate(response.template);
+  localStorage.setItem('floworder.lastTemplate', id);
+  panels.renderAll();
+  requestAnimationFrame(() => canvas.fitView());
+  if (!silent) notify(`已打开：${response.template.name}`, 'info');
+}
+
+async function exportTemplate() {
+  const template = store.toTemplate();
+  const filename = `${safeFileStem(template.name)}.json`;
+  downloadJSON(filename, template);
+  notify(`已导出 ${filename}`, 'success');
+}
+
+async function importFile(file) {
+  if (!file.name.toLowerCase().endsWith('.json')) {
+    notify('请选择 JSON 模板文件', 'warning');
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    notify('模板文件超过 2MB', 'error');
+    return;
+  }
+  try {
+    const text = await file.text();
+    const raw = JSON.parse(text);
+    const template = normalizeTemplate(raw);
+    if (store.state.dirty) {
+      const ok = await panels.confirm('导入模板', '当前流程有未保存的修改，继续会丢弃这些修改。', {
+        confirmText: '继续导入',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    template.id = null;
+    store.loadTemplate(template, { dirty: true });
+    panels.renderAll();
+    localStorage.removeItem('floworder.lastTemplate');
+    requestAnimationFrame(() => canvas.fitView());
+    notify(`已导入：${template.name}`, 'success');
+  } catch (error) {
+    notify(`导入失败：${error.message}`, 'error');
+  }
+}
+
+function addNodeAtCenter(type) {
+  const rect = document.getElementById('canvas-wrap').getBoundingClientRect();
+  const point = canvas.clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  store.addNode(type, point.x - 118, point.y - 56);
+}
+
+// ------------------------------------------------------------------
+// 运行
+// ------------------------------------------------------------------
+async function runCurrent() {
+  const template = store.toTemplate();
+  if (!template.nodes.length) {
+    notify('流程还没有节点，先从左侧拖入一个吧', 'warning');
+    return;
+  }
+  const errors = validateLocal(template, store.state.manifestById);
+  if (errors.length) {
+    notify(errors[0], 'error');
+    return;
+  }
+  try {
+    const response = await api.run({ template });
+    store.startRun(response);
+    store.setRightTab('run');
+    store.setUi({ logCollapsed: false, logRun: '', autoscroll: true });
+    panels.renderRunPanel();
+    panels.renderLogs();
+    notify('已开始运行', 'info');
+    updateRunButtons();
+  } catch (error) {
+    notify(error.message || '运行失败', 'error');
+  }
+}
+
+async function cancelRunActive() {
+  const run = store.activeRun();
+  if (!run) return;
+  await cancelRun(run.run_id);
+}
+
+async function cancelRun(runId) {
+  if (!runId) return;
+  try {
+    await api.cancelRun(runId);
+    notify('已发送取消请求', 'warning');
+    await loadRunDetail(runId);
+  } catch (error) {
+    notify(error.message || '取消失败', 'error');
+  }
+}
+
+async function loadRunDetail(runId) {
+  try {
+    const response = await api.runDetail(runId);
+    store.mergeRunDetail(response.run);
+    panels.renderRunPanel();
+    panels.renderLogs();
+    panels.updateNodeRuntime();
+  } catch (error) {
+    notify(error.message || '读取运行详情失败', 'error');
+  }
+}
+
+async function refreshRuns() {
+  try {
+    const response = await api.runs(30);
+    store.setRuns(response.runs || []);
+    panels.renderRunPanel();
+  } catch (error) {
+    notify(error.message || '刷新运行列表失败', 'error');
+  }
+}
+
+function updateRunButtons() {
+  if (!btnStop) return;
+  const run = store.activeRun();
+  const busy = run && ['queued', 'running', 'cancelling'].includes(run.status);
+  btnStop.disabled = !busy;
+  if (btnRun) btnRun.disabled = false;
+}
+
+// ------------------------------------------------------------------
+// WebSocket 消息
+// ------------------------------------------------------------------
+function handleWsStatus(status, detail) {
+  store.setConnection(status, detail);
+}
+
+function handleMessage(message) {
+  switch (message.type) {
+    case 'hello': {
+      store.setMeta(message.meta);
+      store.setManifests(message.nodes || []);
+      store.setPlugins(message.plugins || []);
+      store.setConfig(message.config);
+      store.setRuns(message.runs || []);
+      store.setConnection('online');
+      panels.renderAll();
+      break;
+    }
+    case 'run_status': {
+      store.applyRunStatus(message);
+      updateRunButtons();
+      if (['success', 'failed', 'cancelled'].includes(message.status)) {
+        if (lastRunStatus !== `${message.run_id}:${message.status}`) {
+          lastRunStatus = `${message.run_id}:${message.status}`;
+          if (message.status === 'success') notify('运行完成', 'success');
+          else if (message.status === 'failed') notify(`运行失败：${message.error || '查看日志'}`, 'error');
+          else notify('运行已取消', 'warning');
+        }
+        setTimeout(() => loadRunDetail(message.run_id), 150);
+      }
+      break;
+    }
+    case 'node_status': {
+      store.applyNodeStatus(message);
+      updateRunButtons();
+      break;
+    }
+    case 'log': {
+      store.addLog(message);
+      break;
+    }
+    case 'plugin_reloaded': {
+      if (message.ok) {
+        notify(`插件已重载：${message.id}`, 'success');
+        refreshNodes();
+      } else {
+        notify(`插件重载失败：${message.error || message.id}`, 'error');
+      }
+      break;
+    }
+    case 'template_saved': {
+      refreshTemplates();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+async function refreshNodes() {
+  try {
+    const response = await api.nodes();
+    store.setManifests(response.nodes || []);
+    store.setPlugins(response.plugins || []);
+  } catch (error) {
+    notify(error.message || '刷新节点失败', 'error');
+  }
+}
+
+async function reloadPlugins() {
+  try {
+    const response = await fetch('/api/plugins/reload', { method: 'POST' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || '重载失败');
+    await refreshNodes();
+    notify(`插件已重载（${data.loaded ?? 0} 个可用）`, 'success');
+    await refreshTemplates();
+  } catch (error) {
+    notify(error.message || '重载失败', 'error');
+  }
+}
+
+// ------------------------------------------------------------------
+// 主题
+// ------------------------------------------------------------------
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+  const icon = document.querySelector('#btn-theme use');
+  if (icon) icon.setAttribute('href', theme === 'dark' ? '#i-sun' : '#i-moon');
+  localStorage.setItem('floworder.theme', theme === 'dark' ? 'dark' : 'light');
+}
+
+function toggleTheme() {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+}
+
+// ------------------------------------------------------------------
+boot().catch((error) => {
+  console.error(error);
+  const list = document.getElementById('log-list');
+  if (list) list.textContent = `应用启动失败：${error.message}`;
+});

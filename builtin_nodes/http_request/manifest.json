@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "http_request",
+  "name": "HTTP 请求",
+  "description": "调用一个 HTTP(S) 接口，返回状态码、响应头与响应体。API Key 建议放在环境变量中，通过 {{env.NAME}} 注入请求头。",
+  "category": "网络",
+  "icon": "⇄",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "HttpRequestNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"}
+  ],
+  "output_ports": [
+    {"name": "response", "type": "dict", "label": "响应"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "title": "请求地址",
+        "description": "仅支持 http/https，例如 https://api.example.com/v1/chat",
+        "default": "https://httpbin.org/get"
+      },
+      "method": {
+        "type": "string",
+        "title": "方法",
+        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
+        "default": "GET"
+      },
+      "headers": {
+        "type": "string",
+        "title": "请求头（JSON）",
+        "description": "例如 {\"Authorization\": \"Bearer {{env.MY_API_KEY}}\"}",
+        "default": "{}",
+        "format": "textarea"
+      },
+      "body": {
+        "type": "string",
+        "title": "请求体",
+        "description": "POST/PUT/PATCH 时发送；若为 JSON 请自行填写合法 JSON。",
+        "default": "",
+        "format": "textarea"
+      },
+      "timeout": {
+        "type": "integer",
+        "title": "超时（秒）",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 300
+      }
+    },
+    "required": ["url"]
+  },
+  "requires": {"python": ">=3.10"}
+}
