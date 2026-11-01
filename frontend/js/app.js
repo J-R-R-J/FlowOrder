@@ -45,6 +45,7 @@ async function boot() {
     onRefreshRuns: refreshRuns,
     onRerun: runCurrent,
     onOpenSettings: openSettings,
+    onPanelResize: () => canvas.fitView(),
   });
   settingsView = new SettingsView(store, {
     notify,

@@ -35,7 +35,7 @@ class UIConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     window_title: str = "流序 FlowOrder"
-    width: int = Field(default=1280, ge=900, le=3840)
+    width: int = Field(default=1400, ge=900, le=3840)
     height: int = Field(default=800, ge=600, le=2160)
 
 
@@ -230,11 +230,19 @@ def load_config(
     warnings: list[str] = []
     path = paths.config_path
     config = AppConfig()
+    migrated = False
 
     if path.exists():
         try:
             raw = read_json(path)
             config = AppConfig.model_validate(raw)
+            # 0.1 的默认窗口在 125% DPI 下会让画布过窄、节点文字过小；
+            # 仅当用户仍停留在旧默认尺寸时迁移，保留自定义尺寸。
+            if config.schemaVersion < 2:
+                if config.ui.width == 1280 and config.ui.height == 800:
+                    config.ui.width = 1400
+                config.schemaVersion = 2
+                migrated = True
         except (OSError, ValueError, ValidationError) as exc:
             warnings.append(f"配置文件解析失败，已使用默认配置：{exc}")
             log.warning("配置文件解析失败：%s", exc)
@@ -246,6 +254,10 @@ def load_config(
             config = AppConfig()
     else:
         warnings.append("首次启动，已生成默认配置")
+        save_config(paths, config)
+
+    if migrated:
+        warnings.append("已将旧版默认窗口宽度迁移为 1400，提升画布可读性")
         save_config(paths, config)
 
     env_port = _env_port()

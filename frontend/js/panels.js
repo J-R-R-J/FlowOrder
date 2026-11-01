@@ -3,6 +3,7 @@
 import { api } from './api.js';
 import {
   CATEGORIES,
+  catColor,
   categoryClass,
   formatDateTime,
   formatDuration,
@@ -85,11 +86,35 @@ export class Panels {
     this.runSummary = document.getElementById('run-summary');
     this.appShell = document.getElementById('app');
     this.logbar = document.getElementById('logbar');
+    this.workspace = document.getElementById('workspace');
+    this.leftPanel = document.getElementById('left-panel');
+    this.rightPanel = document.getElementById('right-panel');
     this.modalRoot = document.getElementById('modal-root');
     this.toastContainer = document.getElementById('toast-container');
+    this.jumpRoot = document.getElementById('palette-jumps');
+    this.collapsedCategories = new Set(this.readJson('floworder.palette.collapsed', []));
+    this.panelState = { left: false, right: false, ...this.readJson('floworder.panels', {}) };
     this.bind();
     this.subscribe();
+    this.applyPanelState();
     this.renderAll();
+  }
+
+  readJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  writeJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // localStorage 不可用时只保留当前会话状态。
+    }
   }
 
   // ------------------------------------------------------------------
@@ -123,6 +148,7 @@ export class Panels {
   }
 
   bind() {
+    this.bindPanelControls();
     this.paletteSearch?.addEventListener('input', () => {
       this.searchTerm = this.paletteSearch.value.trim().toLowerCase();
       this.renderPalette();
@@ -226,6 +252,72 @@ export class Panels {
     });
   }
 
+  bindPanelControls() {
+    document.getElementById('btn-collapse-left')?.addEventListener('click', () => this.setPanelCollapsed('left', true));
+    document.getElementById('btn-collapse-right')?.addEventListener('click', () => this.setPanelCollapsed('right', true));
+    document.getElementById('btn-expand-left')?.addEventListener('click', () => this.setPanelCollapsed('left', false));
+    document.getElementById('btn-expand-right')?.addEventListener('click', () => this.setPanelCollapsed('right', false));
+    this.jumpRoot?.addEventListener('click', (event) => {
+      const chip = event.target.closest('[data-jump-category]');
+      if (chip) this.jumpToCategory(chip.dataset.jumpCategory);
+    });
+  }
+
+  setPanelCollapsed(side, collapsed) {
+    this.panelState[side] = Boolean(collapsed);
+    this.applyPanelState();
+    this.writeJson('floworder.panels', this.panelState);
+    setTimeout(() => this.options.onPanelResize?.(), 220);
+  }
+
+  applyPanelState() {
+    const left = Boolean(this.panelState.left);
+    const right = Boolean(this.panelState.right);
+    this.leftPanel?.classList.toggle('collapsed', left);
+    this.rightPanel?.classList.toggle('collapsed', right);
+    this.workspace?.classList.toggle('left-collapsed', left);
+    this.workspace?.classList.toggle('right-collapsed', right);
+    for (const button of document.querySelectorAll('#btn-collapse-left, #btn-expand-left')) {
+      button.setAttribute('aria-expanded', String(!left));
+    }
+    for (const button of document.querySelectorAll('#btn-collapse-right, #btn-expand-right')) {
+      button.setAttribute('aria-expanded', String(!right));
+    }
+  }
+
+  jumpToCategory(category) {
+    this.store.setLeftTab('nodes');
+    if (this.panelState.left) {
+      this.setPanelCollapsed('left', false);
+    }
+    if (this.searchTerm) {
+      this.searchTerm = '';
+      if (this.paletteSearch) this.paletteSearch.value = '';
+    }
+    this.collapsedCategories.delete(category);
+    this.writeJson('floworder.palette.collapsed', [...this.collapsedCategories]);
+    this.renderPalette();
+    requestAnimationFrame(() => {
+      const card = this.palette?.querySelector(`[data-palette-category="${CSS.escape(category)}"]`);
+      if (!card) return;
+      card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      card.classList.add('jump-target');
+      const chip = this.jumpRoot?.querySelector(`[data-jump-category="${CSS.escape(category)}"]`);
+      chip?.classList.add('active');
+      setTimeout(() => {
+        card.classList.remove('jump-target');
+        chip?.classList.remove('active');
+      }, 1400);
+    });
+  }
+
+  toggleCategory(category) {
+    if (this.collapsedCategories.has(category)) this.collapsedCategories.delete(category);
+    else this.collapsedCategories.add(category);
+    this.writeJson('floworder.palette.collapsed', [...this.collapsedCategories]);
+    this.renderPalette();
+  }
+
   // ------------------------------------------------------------------
   renderAll() {
     this.renderPalette();
@@ -277,14 +369,28 @@ export class Panels {
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category).push(manifest);
     }
-    const order = CATEGORIES.filter((category) => category !== '其他');
+    const order = [...CATEGORIES.filter((category) => category !== '其他'), '其他'];
     const fragment = document.createDocumentFragment();
-    for (const category of [...order, '其他']) {
+    for (const category of order) {
       const items = groups.get(category);
       if (!items?.length) continue;
-      const group = el('div', 'palette-group');
-      group.appendChild(el('div', 'palette-group-title', category));
       items.sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN'));
+      const collapsed = !term && this.collapsedCategories.has(category);
+      const card = el('section', `palette-card ${categoryClass(category)}${collapsed ? ' collapsed' : ''}`);
+      card.dataset.paletteCategory = category;
+      card.style.setProperty('--cat', catColor(category));
+      const head = el('button', 'palette-card-head');
+      head.type = 'button';
+      head.title = `${category}：点击${collapsed ? '展开' : '折叠'}`;
+      head.setAttribute('aria-expanded', String(!collapsed));
+      head.innerHTML = `
+        <span class="cat-dot" aria-hidden="true"></span>
+        <strong>${escapeHtml(category)}</strong>
+        <span class="cat-count">${items.length}</span>
+        <svg class="icon cat-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
+      `;
+      head.addEventListener('click', () => this.toggleCategory(category));
+      const body = el('div', 'palette-card-body');
       for (const manifest of items) {
         const item = el('div', `palette-item ${categoryClass(manifest.category)}`);
         item.draggable = true;
@@ -303,9 +409,10 @@ export class Panels {
           event.dataTransfer.effectAllowed = 'copy';
         });
         item.addEventListener('click', () => this.options.onAddNode?.(manifest.id));
-        group.appendChild(item);
+        body.appendChild(item);
       }
-      fragment.appendChild(group);
+      card.append(head, body);
+      fragment.appendChild(card);
     }
     const failures = (this.store.state.plugins || []).filter((item) => !item.loaded);
     if (failures.length) {

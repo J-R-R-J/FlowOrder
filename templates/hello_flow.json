@@ -20,7 +20,7 @@
       "type": "log",
       "label": "打印问候",
       "params": {"message": "{{greeting}}", "level": "info"},
-      "x": 400,
+      "x": 360,
       "y": 180
     },
     {
@@ -28,7 +28,7 @@
       "type": "end",
       "label": "结束",
       "params": {"keep_input": true},
-      "x": 720,
+      "x": 640,
       "y": 180
     }
   ],

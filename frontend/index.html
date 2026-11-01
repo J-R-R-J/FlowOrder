@@ -97,14 +97,25 @@
     <div class="app-body">
       <!-- 工作流 -->
       <section id="view-workflow" class="view view-workflow">
-        <main class="workspace">
-          <aside class="panel left-panel">
+        <main id="workspace" class="workspace">
+          <aside id="left-panel" class="panel left-panel">
+            <div class="panel-rail" aria-hidden="false">
+              <button id="btn-expand-left" class="rail-toggle" title="展开节点库" aria-label="展开节点库">
+                <svg class="icon"><use href="#i-chevron"></use></svg>
+                <span>节点库</span>
+              </button>
+            </div>
             <div class="panel-heading">
               <div>
                 <span class="eyebrow">LIBRARY</span>
                 <h2>节点库</h2>
               </div>
-              <span id="palette-count" class="count-badge">0</span>
+              <div class="heading-actions">
+                <span id="palette-count" class="count-badge">0</span>
+                <button id="btn-collapse-left" class="icon-btn collapse-btn" title="折叠节点库" aria-label="折叠节点库">
+                  <svg class="icon"><use href="#i-chevron"></use></svg>
+                </button>
+              </div>
             </div>
             <div class="panel-tabs">
               <button class="panel-tab active" data-left-tab="nodes">节点</button>
@@ -121,7 +132,12 @@
               <div id="template-list" class="template-list"></div>
             </div>
             <div class="panel-footer">
-              <span>AI / 逻辑 / 触发 / 文件</span>
+              <div id="palette-jumps" class="palette-jumps" aria-label="跳转到节点分类">
+                <button class="jump-chip" data-jump-category="AI 模型">AI</button>
+                <button class="jump-chip" data-jump-category="逻辑">逻辑</button>
+                <button class="jump-chip" data-jump-category="触发">触发</button>
+                <button class="jump-chip" data-jump-category="文件">文件</button>
+              </div>
               <button id="btn-reload-plugins" class="link-btn" title="重新扫描用户节点目录">
                 <svg class="icon"><use href="#i-refresh"></use></svg>重载
               </button>
@@ -178,12 +194,21 @@
             <div id="canvas-status" class="canvas-status">就绪</div>
           </section>
 
-          <aside class="panel right-panel">
+          <aside id="right-panel" class="panel right-panel">
+            <div class="panel-rail right-rail">
+              <button id="btn-expand-right" class="rail-toggle" title="展开检查器" aria-label="展开检查器">
+                <svg class="icon"><use href="#i-chevron"></use></svg>
+                <span>检查器</span>
+              </button>
+            </div>
             <div class="panel-heading compact-heading">
               <div>
                 <span class="eyebrow">INSPECTOR</span>
                 <h2>检查器</h2>
               </div>
+              <button id="btn-collapse-right" class="icon-btn collapse-btn" title="折叠检查器" aria-label="折叠检查器">
+                <svg class="icon"><use href="#i-chevron"></use></svg>
+              </button>
             </div>
             <div class="panel-tabs">
               <button class="panel-tab active" data-right-tab="inspect">属性</button>
