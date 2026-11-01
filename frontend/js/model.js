@@ -1,9 +1,9 @@
 /* 数据模型与纯函数：节点尺寸、模板规范化、DAG 工具、格式化。 */
 
-export const NODE_W = 236;
-export const NODE_H = 112;
-export const HEADER_H = 40;
-export const CATEGORIES = ['基础', '网络', '逻辑', '工具', '数据', '其他'];
+export const NODE_W = 248;
+export const NODE_H = 136;
+export const HEADER_H = 48;
+export const CATEGORIES = ['AI 模型', '基础', '逻辑', '文件', '网络', '触发', '数据', '工具', '其他'];
 
 const CATEGORY_SAFE = new Set(CATEGORIES);
 
@@ -14,24 +14,25 @@ export function categoryClass(category) {
 
 export function catColor(category) {
   return {
-    基础: '#4f46e5',
-    网络: '#0891b2',
-    逻辑: '#d97706',
-    工具: '#059669',
-    数据: '#7c3aed',
-    其他: '#64748b',
-  }[category] || '#64748b';
+    'AI 模型': '#fcd535',
+    基础: '#929aa5',
+    网络: '#3b82f6',
+    逻辑: '#f0b90b',
+    文件: '#2dbdb6',
+    触发: '#f6465d',
+    数据: '#a78bfa',
+    工具: '#0ecb81',
+    其他: '#707a8a',
+  }[category] || '#707a8a';
 }
 
 export function catSoft(category) {
-  return {
-    基础: 'rgba(79,70,229,.13)',
-    网络: 'rgba(8,145,178,.13)',
-    逻辑: 'rgba(217,119,6,.13)',
-    工具: 'rgba(5,150,105,.13)',
-    数据: 'rgba(124,58,237,.13)',
-    其他: 'rgba(100,116,139,.13)',
-  }[category] || 'rgba(100,116,139,.13)';
+  const color = catColor(category);
+  const value = color.replace('#', '');
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},.13)`;
 }
 
 export function uid(prefix = 'n') {
@@ -65,6 +66,14 @@ export function formatDateTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   return date.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+export function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(2)} MB`;
+  return `${(value / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
 export function formatDuration(ms) {
@@ -111,10 +120,38 @@ export function portList(manifest, direction) {
 }
 
 export function portY(index, count) {
-  const top = HEADER_H + 10;
-  const bottom = NODE_H - 16;
+  const top = HEADER_H + 14;
+  const bottom = NODE_H - 34;
   if (count <= 1) return (top + bottom) / 2;
   return top + (index * (bottom - top)) / (count - 1);
+}
+
+export function nodeSummary(manifest, node) {
+  const params = node?.params || {};
+  if (!manifest || manifest.missing) return '待安装插件';
+  switch (manifest.id) {
+    case 'agent_model':
+      return `${params.provider || 'deepseek'} · ${params.model || '默认模型'}${params.reasoning_effort && params.reasoning_effort !== 'auto' ? ` · ${params.reasoning_effort}` : ''}`;
+    case 'schedule_trigger':
+      return params.mode === 'interval'
+        ? `每 ${params.interval_minutes || 30} 分钟`
+        : `${params.mode === 'weekly' ? `周 ${params.weekdays || '1-5'} ` : '每天 '}${params.time || '09:00'}`;
+    case 'process_trigger':
+      return `${params.process_name || '未设置进程'} · ${params.mode || 'started'}`;
+    case 'window_trigger':
+      return params.title_contains || '未设置窗口标题';
+    case 'switch':
+      return params.field ? `按 ${params.field} 分支` : '按整个输入分支';
+    case 'loop':
+      return `${params.mode || 'collect'} · 最多 ${params.max_items || 100} 项`;
+    case 'file_upload':
+    case 'file_output':
+      return params.path || '未选择文件';
+    case 'http_request':
+      return `${params.method || 'GET'} ${truncate(params.url || '未填写地址', 36)}`;
+    default:
+      return manifest.category || '';
+  }
 }
 
 export function edgePath(x1, y1, x2, y2) {
@@ -177,8 +214,8 @@ export function autoLayout(nodes, edges) {
     const offset = Math.max(0, (layers[0].length - layer.length) * 70);
     layer.forEach((id, index) => {
       positions.set(id, {
-        x: 90 + layerIndex * 320,
-        y: 110 + offset + index * 150,
+        x: 90 + layerIndex * 330,
+        y: 110 + offset + index * 188,
       });
     });
   });

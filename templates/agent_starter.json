@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "agent_starter",
+  "name": "Agent 内容流水线",
+  "description": "提示词模板 → 模型调用 → 文件输出，演示最小 Agent 闭环。首次使用需在设置中配置模型密钥。",
+  "variables": {
+    "topic": "本地优先的 Agent 工作流"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "label": "输入主题",
+      "params": {"payload": "{\"topic\":\"{{topic}}\"}"},
+      "x": 70,
+      "y": 220
+    },
+    {
+      "id": "prompt",
+      "type": "prompt_template",
+      "label": "组装提示词",
+      "params": {
+        "role": "你是一名严谨的内容策略师。",
+        "template": "主题：{{input.payload.topic}}\n\n请输出一份 200 字以内的要点清单，必须包含：\n1. 核心结论\n2. 三步执行建议\n3. 一个风险提示",
+        "append_input": false
+      },
+      "x": 380,
+      "y": 220
+    },
+    {
+      "id": "model",
+      "type": "agent_model",
+      "label": "DeepSeek",
+      "params": {
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "system_prompt": "只输出中文 Markdown，不要寒暄。",
+        "prompt": "{{input.text}}",
+        "temperature": 0.6,
+        "max_tokens": 1200,
+        "reasoning_effort": "auto",
+        "response_format": "text",
+        "batch": false,
+        "timeout": 120
+      },
+      "x": 690,
+      "y": 220
+    },
+    {
+      "id": "save",
+      "type": "file_output",
+      "label": "保存结果",
+      "params": {
+        "path": "agent/{{input.model}}-result.md",
+        "content": "{{input.text}}",
+        "mode": "text",
+        "append": false
+      },
+      "x": 1000,
+      "y": 220
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "label": "完成",
+      "params": {"keep_input": true},
+      "x": 1300,
+      "y": 220
+    }
+  ],
+  "edges": [
+    {"id": "e1", "source": "start", "target": "prompt", "source_port": "trigger", "target_port": "input"},
+    {"id": "e2", "source": "prompt", "target": "model", "source_port": "text", "target_port": "prompt"},
+    {"id": "e3", "source": "model", "target": "save", "source_port": "text", "target_port": "input"},
+    {"id": "e4", "source": "save", "target": "end", "source_port": "meta", "target_port": "input"}
+  ]
+}

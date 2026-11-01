@@ -1,0 +1,32 @@
+{
+  "id": "file_upload",
+  "name": "文件上传",
+  "description": "读取上传到数据目录的文件，或按路径读取本地文件；输出文本与 Base64 内容。",
+  "category": "文件",
+  "icon": "⇧",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "FileUploadNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "文本"},
+    {"name": "base64", "type": "string", "label": "Base64"},
+    {"name": "meta", "type": "dict", "label": "元信息"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "path": {"type": "string", "title": "文件路径", "default": ""},
+      "mode": {
+        "type": "string",
+        "title": "读取方式",
+        "enum": ["text", "base64", "auto"],
+        "default": "auto"
+      },
+      "encoding": {"type": "string", "title": "文本编码", "default": "utf-8"},
+      "max_mb": {"type": "number", "title": "最大读取 MB", "default": 10, "minimum": 1, "maximum": 100},
+      "preview_chars": {"type": "integer", "title": "文本预览字符数", "default": 4000, "minimum": 200, "maximum": 200000}
+    },
+    "required": ["path"]
+  }
+}

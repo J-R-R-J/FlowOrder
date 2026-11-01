@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "automation_watch",
+  "name": "到点 / 进程自动巡检",
+  "description": "定时触发 + 进程触发 + 网络检测，演示系统级触发与网络代理出口。保存为用户模板后才会被后台扫描。",
+  "variables": {},
+  "nodes": [
+    {
+      "id": "schedule",
+      "type": "schedule_trigger",
+      "label": "每 30 分钟",
+      "params": {
+        "enabled": true,
+        "mode": "interval",
+        "interval_minutes": 30,
+        "time": "09:00",
+        "weekdays": "1,2,3,4,5"
+      },
+      "x": 70,
+      "y": 160
+    },
+    {
+      "id": "process",
+      "type": "process_trigger",
+      "label": "编辑器启动",
+      "params": {
+        "enabled": true,
+        "process_name": "Code.exe",
+        "exact": false,
+        "mode": "started"
+      },
+      "x": 70,
+      "y": 360
+    },
+    {
+      "id": "network",
+      "type": "network_check",
+      "label": "检查服务",
+      "params": {
+        "check_type": "http",
+        "target": "https://www.baidu.com",
+        "port": 443,
+        "timeout": 10,
+        "expected_status": 0,
+        "follow_redirects": true
+      },
+      "x": 420,
+      "y": 260
+    },
+    {
+      "id": "log",
+      "type": "log",
+      "label": "记录结果",
+      "params": {
+        "message": "巡检：{{input.ok}} · {{input.result.latency_ms}} ms\n触发来源：{{trigger_type}} / {{trigger_reason}}",
+        "level": "info"
+      },
+      "x": 750,
+      "y": 260
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "label": "结束",
+      "params": {"keep_input": true},
+      "x": 1060,
+      "y": 260
+    }
+  ],
+  "edges": [
+    {"id": "e1", "source": "schedule", "target": "network", "source_port": "trigger", "target_port": "input"},
+    {"id": "e2", "source": "process", "target": "network", "source_port": "trigger", "target_port": "input"},
+    {"id": "e3", "source": "network", "target": "log", "source_port": "result", "target_port": "input"},
+    {"id": "e4", "source": "log", "target": "end", "source_port": "value", "target_port": "input"}
+  ]
+}

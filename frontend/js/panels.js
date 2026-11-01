@@ -2,6 +2,7 @@
 
 import { api } from './api.js';
 import {
+  CATEGORIES,
   categoryClass,
   formatDateTime,
   formatDuration,
@@ -276,9 +277,9 @@ export class Panels {
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category).push(manifest);
     }
-    const order = ['基础', '网络', '逻辑', '工具', '数据', '其他'];
+    const order = CATEGORIES.filter((category) => category !== '其他');
     const fragment = document.createDocumentFragment();
-    for (const category of order) {
+    for (const category of [...order, '其他']) {
       const items = groups.get(category);
       if (!items?.length) continue;
       const group = el('div', 'palette-group');
@@ -316,7 +317,7 @@ export class Panels {
       fragment.appendChild(el('div', 'palette-empty', '没有匹配的节点'));
     }
     this.palette.replaceChildren(fragment);
-    if (this.paletteCount) this.paletteCount.textContent = `${manifests.length} 个节点类型`;
+    if (this.paletteCount) this.paletteCount.textContent = String(manifests.length);
   }
 
   // ------------------------------------------------------------------
@@ -468,6 +469,23 @@ export class Panels {
     paramsSection.appendChild(el('h3', '', '参数'));
     const form = el('div');
     this.buildSchemaForm(form, node, manifest);
+    if (node.type === 'agent_model') {
+      const keyRow = el('div', 'settings-actions');
+      keyRow.appendChild(
+        button('配置模型密钥', 'btn small subtle', () => this.options.onOpenSettings?.('providers')),
+      );
+      form.appendChild(keyRow);
+    }
+    if (node.type === 'file_upload') {
+      form.appendChild(this.buildFileUploadControl(node));
+    }
+    if (node.type === 'file_output') {
+      const outputRow = el('div', 'settings-actions');
+      outputRow.appendChild(
+        button('查看输出文件', 'btn small subtle', () => this.options.onOpenSettings?.('storage')),
+      );
+      form.appendChild(outputRow);
+    }
     paramsSection.appendChild(form);
     fragment.appendChild(paramsSection);
 
@@ -507,6 +525,45 @@ export class Panels {
       if (control.error) field.appendChild(control.error);
       container.appendChild(field);
     }
+  }
+
+  buildFileUploadControl(node) {
+    const wrap = el('div', 'settings-actions');
+    const inputFile = el('input');
+    inputFile.type = 'file';
+    inputFile.hidden = true;
+    const choose = button('选择文件并上传', 'btn small primary', () => inputFile.click());
+    const note = el('span', 'settings-note', node.params?.path ? `当前：${node.params.path}` : '文件会保存到数据目录 uploads/，并把相对路径写入节点参数。');
+    inputFile.addEventListener('change', async () => {
+      const file = inputFile.files?.[0];
+      inputFile.value = '';
+      if (!file) return;
+      choose.disabled = true;
+      choose.textContent = '上传中…';
+      try {
+        const buffer = new Uint8Array(await file.arrayBuffer());
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < buffer.length; i += chunk) {
+          binary += String.fromCharCode(...buffer.subarray(i, i + chunk));
+        }
+        const response = await api.uploadFile(file.name, btoa(binary));
+        const uploaded = response.file;
+        node.params = { ...(node.params || {}), path: uploaded.path };
+        this.store.setNodeParams(node.id, node.params);
+        this.store.markDirty();
+        this.store.emit('graph');
+        this.toast(`已上传 ${uploaded.name}（${uploaded.size} 字节）`, 'success');
+        this.renderInspector();
+      } catch (error) {
+        this.toast(error.message || '上传失败', 'error');
+      } finally {
+        choose.disabled = false;
+        choose.textContent = '选择文件并上传';
+      }
+    });
+    wrap.append(inputFile, choose, note);
+    return wrap;
   }
 
   createControl(node, key, spec, isRequired) {
@@ -685,7 +742,7 @@ export class Panels {
     const { template, nodes, edges } = this.store.state;
     const fragment = document.createDocumentFragment();
     const head = el('div', 'inspector-node-head');
-    const mark = el('div', 'node-icon', '流');
+    const mark = el('div', 'node-icon', '▦');
     mark.style.width = '34px';
     mark.style.height = '34px';
     mark.style.fontSize = '15px';
@@ -947,7 +1004,11 @@ export class Panels {
   // ------------------------------------------------------------------
   // 设置与弹窗
   // ------------------------------------------------------------------
-  async openSettings() {
+  async openSettings(section = 'providers') {
+    if (this.options.onOpenSettings) {
+      this.options.onOpenSettings(section);
+      return;
+    }
     let configResponse = null;
     let meta = this.store.state.meta;
     let storage = null;

@@ -1,0 +1,31 @@
+{
+  "id": "switch",
+  "name": "多级判断",
+  "description": "按顺序匹配多个条件（类似 if / elif / else），只激活命中的分支，其余分支自动跳过。",
+  "category": "逻辑",
+  "icon": "⋔",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "SwitchNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "case_1", "type": "any", "label": "分支 1"},
+    {"name": "case_2", "type": "any", "label": "分支 2"},
+    {"name": "case_3", "type": "any", "label": "分支 3"},
+    {"name": "case_4", "type": "any", "label": "分支 4"},
+    {"name": "else", "type": "any", "label": "否则"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "field": {"type": "string", "title": "取值路径", "default": ""},
+      "cases": {
+        "type": "string",
+        "title": "分支条件（JSON 数组，按顺序匹配）",
+        "format": "textarea",
+        "default": "[{\"label\":\"高优先级\",\"operator\":\"equals\",\"value\":\"high\"},{\"label\":\"包含错误\",\"operator\":\"contains\",\"value\":\"error\"},{\"label\":\"非空\",\"operator\":\"truthy\",\"value\":\"\"}]"
+      },
+      "case_sensitive": {"type": "boolean", "title": "区分大小写", "default": false}
+    }
+  }
+}

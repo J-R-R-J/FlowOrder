@@ -1,0 +1,42 @@
+{
+  "id": "agent_memory",
+  "name": "会话记忆",
+  "description": "把多轮消息持久化到数据目录 memory/，可在模型调用前读取、调用后追加，形成跨运行上下文。",
+  "category": "AI 模型",
+  "icon": "◫",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "AgentMemoryNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "messages", "type": "array", "label": "消息"},
+    {"name": "text", "type": "string", "label": "最后一条"},
+    {"name": "count", "type": "integer", "label": "条数"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "session": {"type": "string", "title": "会话名", "default": "default"},
+      "mode": {
+        "type": "string",
+        "title": "操作",
+        "enum": ["read", "append", "replace", "clear"],
+        "default": "read"
+      },
+      "role": {
+        "type": "string",
+        "title": "追加角色",
+        "enum": ["user", "assistant", "system"],
+        "default": "user"
+      },
+      "content": {
+        "type": "string",
+        "title": "追加内容（空则取输入 text）",
+        "format": "textarea",
+        "default": "{{input.text}}"
+      },
+      "max_messages": {"type": "integer", "title": "最多保留消息", "default": 30, "minimum": 1, "maximum": 200}
+    },
+    "required": ["session"]
+  }
+}

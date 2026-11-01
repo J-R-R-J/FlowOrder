@@ -138,6 +138,8 @@ def storage_stats(paths: AppPaths) -> dict[str, Any]:
         "runs": _section_stats(paths.runs_dir),
         "templates": _section_stats(paths.templates_dir),
         "nodes": _section_stats(paths.nodes_dir),
+        "uploads": _section_stats(paths.root / "uploads"),
+        "outputs": _section_stats(paths.root / "outputs"),
     }
     total_bytes = sum(item["bytes"] for item in sections.values())
     total_files = sum(item["files"] for item in sections.values())
@@ -150,6 +152,7 @@ def storage_stats(paths: AppPaths) -> dict[str, Any]:
     pointer = pointer_path()
     return {
         "root": str(paths.root),
+        "default_root": str(platform_data_dir()),
         "custom": paths.root.resolve() != platform_data_dir().resolve(),
         "pointer": str(pointer),
         "pointer_active": pointer.exists(),

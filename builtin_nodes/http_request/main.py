@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from backend.network import build_opener, describe_error
 from backend.node_base import BaseNode, PortSpec, register
 
 MAX_BODY_BYTES = 2_000_000
@@ -86,6 +87,10 @@ class HttpRequestNode(BaseNode):
         timeout = min(max(timeout, 1.0), 300.0)
 
         context.check_cancelled()
+        services = getattr(context, "services", {}) or {}
+        config = services.get("config")
+        secrets = services.get("secrets")
+        opener = build_opener(config.network, secrets) if config is not None and secrets is not None else urllib.request.build_opener()
         request = urllib.request.Request(
             url, data=body_bytes, headers=headers, method=method
         )
@@ -95,7 +100,7 @@ class HttpRequestNode(BaseNode):
         response_headers: dict[str, str] = {}
         raw = b""
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with opener.open(request, timeout=timeout) as response:
                 status = int(response.status)
                 reason = str(response.reason or "")
                 response_headers = {key: value for key, value in response.headers.items()}
@@ -106,7 +111,7 @@ class HttpRequestNode(BaseNode):
             response_headers = {key: value for key, value in exc.headers.items()}
             raw = exc.read(MAX_BODY_BYTES + 1)
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"请求失败：{exc.reason}") from exc
+            raise RuntimeError(f"请求失败：{describe_error(exc)}") from exc
         elapsed_ms = int((time.perf_counter() - start) * 1000)
         context.check_cancelled()
 

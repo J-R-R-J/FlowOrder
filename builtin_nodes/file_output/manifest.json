@@ -1,0 +1,36 @@
+{
+  "id": "file_output",
+  "name": "文件输出",
+  "description": "把文本、JSON 或 Base64 写入 outputs 目录，并生成可下载的相对路径。",
+  "category": "文件",
+  "icon": "⇩",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "FileOutputNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "path", "type": "string", "label": "文件路径"},
+    {"name": "meta", "type": "dict", "label": "元信息"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "path": {"type": "string", "title": "输出文件名", "default": "result.txt"},
+      "content": {
+        "type": "string",
+        "title": "写入内容",
+        "format": "textarea",
+        "default": "{{input.text}}"
+      },
+      "mode": {
+        "type": "string",
+        "title": "写入模式",
+        "enum": ["text", "json", "base64"],
+        "default": "text"
+      },
+      "append": {"type": "boolean", "title": "追加而不是覆盖", "default": false},
+      "encoding": {"type": "string", "title": "文本编码", "default": "utf-8"}
+    },
+    "required": ["path"]
+  }
+}

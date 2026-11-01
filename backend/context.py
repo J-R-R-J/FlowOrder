@@ -11,6 +11,7 @@ from .executor.service import RunService
 from .executor.state import RunStore
 from .loader import PluginLoader
 from .registry import NodeRegistry
+from .secrets import SecretStore
 from .templates_store import TemplateStore
 from .util import now_iso
 from .ws.manager import ConnectionManager
@@ -26,9 +27,12 @@ class AppContext:
     templates: TemplateStore
     runs: RunStore
     run_service: RunService
-    version: str = "0.1.0"
+    secrets: SecretStore | None = None
+    triggers: Any = None
+    version: str = "0.2.0"
     started_at: str = field(default_factory=now_iso)
     watcher: Any = None
+    active_port: int = 0
 
     @property
     def frontend_dir(self) -> Path:
@@ -51,8 +55,17 @@ class AppContext:
             "node_count": self.registry.count(),
             "template_count": len(self.templates.list()),
             "dev_mode": self.config.dev_mode,
+            "automation": self.config.automation.model_dump(),
+            "agent": self.config.agent.model_dump(),
+            "network": {
+                "proxy_mode": self.config.network.proxy_mode,
+                "http_proxy": self.config.network.http_proxy,
+                "https_proxy": self.config.network.https_proxy,
+            },
+            "secrets_encrypted": bool(self.secrets and self.secrets.path.exists()),
             "started_at": self.started_at,
             "host": "127.0.0.1",
-            "port": self.config.server.port,
+            "port": self.active_port or self.config.server.port,
+            "configured_port": self.config.server.port,
             "port_mode": self.config.server.port_mode,
         }

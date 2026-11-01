@@ -3,16 +3,22 @@
 import { api, WSClient } from './api.js';
 import { Canvas } from './canvas.js';
 import { downloadJSON, normalizeTemplate, safeFileStem, validateLocal } from './model.js';
+import { RunsPage, TemplatesPage } from './pages.js';
 import { Panels } from './panels.js';
+import { SettingsView } from './settings.js';
 import { Store } from './store.js';
 
 const store = new Store();
 const notify = (message, type) => panels?.toast(message, type);
 let canvas = null;
 let panels = null;
+let settingsView = null;
+let templatesPage = null;
+let runsPage = null;
 let ws = null;
 let lastRunStatus = '';
 let lastConnection = '';
+let currentView = 'workflow';
 
 const wsStatus = document.getElementById('ws-status');
 const wsLabel = document.getElementById('ws-label');
@@ -26,7 +32,7 @@ const fileInput = document.getElementById('file-input');
 // 启动
 // ------------------------------------------------------------------
 async function boot() {
-  applyTheme(localStorage.getItem('floworder.theme') || 'light');
+  applyTheme(localStorage.getItem('floworder.theme') || 'dark');
   canvas = new Canvas(store, { notify });
   panels = new Panels(store, {
     canvas,
@@ -38,9 +44,35 @@ async function boot() {
     onActivateRun: loadRunDetail,
     onRefreshRuns: refreshRuns,
     onRerun: runCurrent,
+    onOpenSettings: openSettings,
+  });
+  settingsView = new SettingsView(store, {
+    notify,
+    confirm: (title, message) => panels.confirm(title, message),
+    onImport: () => fileInput?.click(),
+    onExport: exportTemplate,
+  });
+  templatesPage = new TemplatesPage(store, {
+    notify,
+    onOpen: async (id) => {
+      await loadTemplateById(id);
+      showView('workflow');
+    },
+    onDelete: deleteTemplate,
+    onNew: () => {
+      newTemplate();
+      showView('workflow');
+    },
+  });
+  runsPage = new RunsPage(store, {
+    notify,
+    onOpen: openRunFromHistory,
+    onCancel: cancelRun,
+    onRefresh: refreshRuns,
   });
 
   bindToolbar();
+  bindNavigation();
   bindCanvasDrop();
   bindKeyboard();
   bindStoreEvents();
@@ -63,6 +95,74 @@ async function boot() {
     await loadInitialTemplate();
   }
   updateRunButtons();
+  const initial = (location.hash || '').replace('#', '');
+  if (['templates', 'runs', 'settings'].includes(initial)) showView(initial);
+}
+
+function bindNavigation() {
+  document.querySelectorAll('[data-view]').forEach((button) => {
+    button.addEventListener('click', () => showView(button.dataset.view));
+  });
+  document.getElementById('btn-settings')?.addEventListener('click', () => openSettings());
+  window.addEventListener('hashchange', () => {
+    const view = (location.hash || '').replace('#', '');
+    if (['workflow', 'templates', 'runs', 'settings'].includes(view) && view !== currentView) {
+      showView(view, { updateHash: false });
+    }
+  });
+}
+
+function showView(name, { updateHash = true } = {}) {
+  if (!['workflow', 'templates', 'runs', 'settings'].includes(name)) return;
+  currentView = name;
+  document.getElementById('app').dataset.view = name;
+  for (const view of ['workflow', 'templates', 'runs', 'settings']) {
+    document.getElementById(`view-${view}`)?.classList.toggle('hidden', view !== name);
+  }
+  for (const item of document.querySelectorAll('[data-view]')) {
+    item.classList.toggle('active', item.dataset.view === name);
+  }
+  if (updateHash) {
+    const next = name === 'workflow' ? '' : `#${name}`;
+    if ((location.hash || '') !== next) history.replaceState(null, '', next || location.pathname);
+  }
+  if (name === 'templates') templatesPage?.render();
+  if (name === 'runs') runsPage?.render();
+  if (name === 'settings') settingsView?.show();
+  if (name === 'workflow') requestAnimationFrame(() => canvas?.drawMinimap());
+}
+
+function openSettings(section = 'providers') {
+  showView('settings');
+  settingsView?.show(section);
+}
+
+async function deleteTemplate(id) {
+  const ok = await panels.confirm('删除模板', '删除用户模板后不可恢复；内置模板不受影响。', {
+    confirmText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.deleteTemplate(id);
+    if (store.state.template.id === id) {
+      store.state.template.id = null;
+      store.markDirty();
+    }
+    await refreshTemplates();
+    notify('模板已删除', 'success');
+  } catch (error) {
+    notify(error.message || '删除失败', 'error');
+  }
+}
+
+async function openRunFromHistory(runId) {
+  showView('workflow');
+  store.setActiveRun(runId);
+  store.setRightTab('run');
+  store.setUi({ logCollapsed: false });
+  await loadRunDetail(runId);
+  panels.renderRunPanel();
 }
 
 async function loadBootstrap() {
@@ -122,7 +222,6 @@ function bindToolbar() {
   document.getElementById('btn-export')?.addEventListener('click', exportTemplate);
   btnRun?.addEventListener('click', runCurrent);
   btnStop?.addEventListener('click', cancelRunActive);
-  document.getElementById('btn-settings')?.addEventListener('click', () => panels.openSettings());
   document.getElementById('btn-theme')?.addEventListener('click', toggleTheme);
   fileInput?.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
@@ -349,7 +448,7 @@ async function importFile(file) {
 function addNodeAtCenter(type) {
   const rect = document.getElementById('canvas-wrap').getBoundingClientRect();
   const point = canvas.clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
-  store.addNode(type, point.x - 118, point.y - 56);
+  store.addNode(type, point.x - 124, point.y - 68);
 }
 
 // ------------------------------------------------------------------
@@ -482,6 +581,15 @@ function handleMessage(message) {
       refreshTemplates();
       break;
     }
+    case 'trigger_fired': {
+      notify(`触发器已启动流程（${message.reason || message.node_id}）`, 'info');
+      refreshRuns();
+      break;
+    }
+    case 'storage_cleaned': {
+      notify(`已清理 ${message.removed_files || 0} 个文件`, 'success');
+      break;
+    }
     default:
       break;
   }
@@ -527,6 +635,7 @@ function toggleTheme() {
 // ------------------------------------------------------------------
 boot().catch((error) => {
   console.error(error);
+  window.showFlowFatal?.(error.stack || error.message || String(error));
   const list = document.getElementById('log-list');
   if (list) list.textContent = `应用启动失败：${error.message}`;
 });

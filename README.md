@@ -1,8 +1,8 @@
 # 流序 FlowOrder
 
-一个**只在本机回环地址运行**的可视化工作流桌面工具：pywebview 开原生窗口，FastAPI 提供 REST/WebSocket，节点插件是代码，模板是 JSON 数据。
+一个**只在本机回环地址运行**的 Agent 工作流桌面工具：pywebview 开原生窗口，FastAPI 提供 REST/WebSocket，节点插件是代码，模板是 JSON 数据。
 
-> 当前版本：`0.1.0`。程序目前不公开，接口与文件格式仍可能调整。
+> 当前版本：`0.2.0`。重点从通用 DAG 工具转向 **Agent 工作流**：模型调用、提示词、会话记忆、文件输入输出、分支循环，以及定时/进程/窗口/网络等系统触发器。
 
 ---
 
@@ -14,18 +14,18 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge 更新过一般就有）。如果系统没有 WebView2，程序会自动退回系统默认浏览器打开同一个回环地址。
+Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge 更新过一般就有）。没有 WebView2 时会退回系统浏览器打开同一个回环地址。
 
 常用启动参数：
 
 | 参数 | 作用 |
 |---|---|
-| `--port 33928` | 覆盖端口 |
+| `--port 33928` | 本次启动覆盖端口 |
 | `--auto-port` | 端口冲突时自动递增寻找 |
 | `--no-window` | 只启动后端，不打开原生窗口 |
 | `--browser` | 用系统浏览器打开 |
 | `--dev` | 开发模式：监听插件目录并热重载 |
-| `--data-dir D:\FlowOrderData` | 临时指定数据目录 |
+| `--data-dir D:\FlowOrderData` | 本次启动临时指定数据目录 |
 | `--config path\config.json` | 指定配置文件 |
 | `--version` | 显示版本 |
 
@@ -34,189 +34,181 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 
 ---
 
-## 2. 功能
+## 2. 界面（0.2 多页面）
 
-- 三栏画布：左侧节点库/模板库，中间 React Flow 风格自研画布，右侧属性/运行面板，底部结构化日志。
-- 节点拖拽、连线、缩放、平移、小地图、自动布局、撤销/重做、框选外的基础编辑。
-- 属性表单由节点 `params_schema` 自动生成，新增节点类型不需要改前端。
-- 运行状态着色、节点输出查看、运行历史、取消运行、错误信息与实时日志。
-- 节点插件目录扫描、`@register` 注册、依赖预检、用户插件覆盖内置插件、开发模式热重载。
-- 模板 JSON 导入/导出/保存；未知节点类型显示占位并保留参数，不崩溃。
-- **自定义数据目录**：设置中可输入路径或调用原生目录选择；“迁移并切换”会复制 config/templates/nodes，旧目录保留，重启生效。
-- **自动清理 + 手动清理**：按保留天数清理运行产物、轮转日志、临时文件；模板与节点代码永不自动删除；设置中可查看占用并立即清理。
-- 崩溃取证：`faulthandler` + `sys.excepthook` + `threading.excepthook`，日志轮转。
+顶部导航分为：
 
-> 前端实现说明：原设计方案使用 React Flow。本机 npm 源当前不可达，为了保持**离线可运行、零构建、低内存**，前端改为原生 HTML/CSS/ES Modules 实现同样的画布交互；节点数据契约与后端 API 完全兼容，后续可无缝替换为 React Flow。
+- **工作流**：三栏画布（节点库 / 画布 / 属性与运行检查器）+ 实时日志。
+- **模板**：模板卡片库，支持搜索、内置/我的筛选、导入、导出、新建。
+- **运行**：跨模板的运行历史表，支持停止、查看详情。
+- **设置**：模型密钥、网络代理、自动化触发、数据与存储、运行/端口/外观、关于。
+
+画布按 `DESIGN.md` 的深色控制台语言重构：近黑画布、Binance Yellow `#FCD535` 作为唯一主强调色、绿色/红色只表示运行状态、细边框、低圆角、无紫色渐变。节点卡片使用 `248×136`，描述两行截断，端口标签默认隐藏、悬停/选中才出现，避免文字与端口标签重叠；适应画布最大缩放到 100%，避免小流程被放大到 200% 后发虚。
 
 ---
 
-## 3. 目录
+## 3. 节点
+
+### 3.1 AI 与文件
+
+| id | 名称 | 说明 |
+|---|---|---|
+| `agent_model` | 模型调用 | DeepSeek / Kimi / 通义千问 / GLM / 火山引擎 / OpenAI 兼容接口；支持系统提示词、温度、最大 Token、思考强度、JSON 输出、逐项批处理、可选对话历史 |
+| `prompt_template` | 提示词模板 | 用 `{{input.x}}`、`{{item}}` 组装角色与用户提示词，输出 `text` / `messages` |
+| `agent_memory` | 会话记忆 | 把多轮消息持久化到数据目录 `memory/`，支持 read / append / replace / clear，跨运行保留上下文 |
+| `file_upload` | 文件上传 | 从 `uploads/` 或绝对路径读取文件，输出文本、Base64、元信息；属性面板可直接选择文件上传 |
+| `file_output` | 文件输出 | 写入 `outputs/`，支持 text / json / base64、追加；生成可下载相对路径 |
+
+模型节点默认值来自「设置 → 模型与密钥」；每个节点可单独覆盖提供商、模型和思考强度。大批量任务可以用 `loop` 产出 `items`，再打开模型节点的「批量模式（逐项调用）」。
+
+### 3.2 逻辑
+
+| id | 名称 | 说明 |
+|---|---|---|
+| `condition` | 条件判断 | truthy / equals / contains / regex / gt / lt |
+| `switch` | 多级判断 | 类似 `if / elif / else`，最多 4 个分支 + else；只激活命中的出边，其余分支自动 `skipped` |
+| `loop` | 循环 / 遍历 | 解析数组，逐项提取、模板化或分块，输出 `items` / `text` / `count` |
+| `filter` | 过滤 / 去重 | 按字段条件筛选，支持去重与数量上限 |
+| `merge` | 合并 | 汇总多路上游，array / object / last 三种模式 |
+| `json_extract` | 字段提取 | 按点路径从 JSON / 上游对象取值 |
+
+`switch` 的分支端口是 `case_1`…`case_4`、`else`；从对应端口拉线即可。引擎会按节点输出的 `_active_ports` 只激活命中的边，未命中的下游标记为跳过。
+
+### 3.3 触发与网络
+
+| id | 名称 | 说明 |
+|---|---|---|
+| `schedule_trigger` | 定时触发 | 间隔 / 每天 / 每周；自动启动保存后的用户模板 |
+| `process_trigger` | 进程触发 | 检测进程启动、退出或持续运行 |
+| `window_trigger` | 窗口触发 | 检测前台窗口标题出现、持续存在或消失 |
+| `http_request` | HTTP 请求 | GET/POST/PUT/PATCH/DELETE/HEAD，遵循全局代理 |
+| `network_check` | 网络检测 | HTTP 状态、TCP 端口、DNS 解析，遵循全局代理 |
+
+触发节点在画布上可见、可手动运行；后台轮询器只扫描 **用户模板**，内置模板不会被自动触发。同一模板正在运行时不会叠加启动。触发器状态写入数据目录 `triggers.json`，重启后延续上次状态。
+
+---
+
+## 4. 模型与密钥安全
+
+在「设置 → 模型与密钥」中配置：
+
+- 提供商：DeepSeek、Kimi（月之暗面）、通义千问（阿里云百炼）、GLM（智谱）、火山引擎（方舟）、OpenAI。
+- 每个提供商可保存、测试、清除密钥。
+- **API Key 不写入 `config.json`、模板或日志**。
+- 保存时使用 **Windows DPAPI（当前用户）** 加密写入数据目录 `secrets.bin`；同时注入当前进程的环境变量，节点通过环境变量/密钥库读取。
+- 界面只显示掩码和来源；不会回传明文。
+- 也支持使用外部环境变量（优先按提供商的第一个变量名读取）：
+  - `DEEPSEEK_API_KEY`
+  - `MOONSHOT_API_KEY` / `KIMI_API_KEY`
+  - `DASHSCOPE_API_KEY` / `QWEN_API_KEY`
+  - `ZHIPUAI_API_KEY` / `GLM_API_KEY`
+  - `ARK_API_KEY` / `VOLCENGINE_API_KEY`
+  - `OPENAI_API_KEY`
+
+厂商差异由 `backend/providers.py` 自动适配：
+
+- DeepSeek `deepseek-reasoner` 自动移除 `temperature`、`response_format` 等不兼容参数；
+- Qwen3 使用 `enable_thinking`；
+- GLM / 火山引擎使用 `thinking.type`；
+- OpenAI 使用 `reasoning_effort`；
+- 遇到厂商 400 “未知/不支持的参数” 时，自动降级并重试一次；
+- 统一解析 `content` / `reasoning_content` / `usage`。
+
+非 Windows 平台没有 DPAPI 时，密钥库会拒绝落盘，需使用外部环境变量。
+
+---
+
+## 5. 网络与代理
+
+「设置 → 网络与代理」支持：
+
+- 跟随系统/环境变量；
+- 直连（显式禁用代理）；
+- 手动 HTTP/HTTPS 代理；
+- 代理用户名、DPAPI 加密的代理密码、绕过列表、请求超时；
+- 一键测试当前代理出口。
+
+模型请求、HTTP 节点、网络检测共用同一套代理。代理密码不进入 `config.json`。
+
+---
+
+## 6. 端口与数据目录
+
+### 端口
+
+- 设置页可修改服务端口和端口模式（固定 / 自动递增）。
+- 保存后写入 `config.json`，**当前进程继续使用旧端口**；关闭应用并重新运行 `main.py` 后生效。设置页会显示“当前运行端口”和“保存后需重启”的提示。
+- 命令行 `--port` / `--auto-port` 只覆盖本次启动，不写回文件。
+
+### 数据目录
+
+默认：
 
 ```text
-流序FlowOrder/
-├── main.py                  # 入口：数据目录 → 端口 → uvicorn → pywebview
-├── requirements.txt
-├── backend/
-│   ├── app.py               # FastAPI、WebSocket、静态前端、生命周期
-│   ├── config.py            # Pydantic 配置与数据路径
-│   ├── port.py              # 端口解析
-│   ├── crash.py             # 日志与崩溃取证
-│   ├── node_base.py         # BaseNode / PortSpec / @register
-│   ├── registry.py          # NodeRegistry
-│   ├── loader.py            # 插件扫描、依赖预检、热重载
-│   ├── watcher.py           # 开发模式轮询监听
-│   ├── schema.py            # 模板校验、环检测、分层
-│   ├── storage.py           # 数据目录指针、统计、迁移、清理
-│   ├── templates_store.py   # 模板仓库
-│   ├── executor/            # 执行引擎、上下文、状态、调度
-│   ├── ws/manager.py        # 线程安全广播
-│   └── routes/              # REST 路由
-├── builtin_nodes/           # 内置节点插件
-├── templates/               # 内置示例模板
-├── frontend/                # 无构建前端
-├── tests/                   # unittest 测试
-└── floworder.spec           # PyInstaller onedir 打包配置
+C:\Users\<用户名>\AppData\Roaming\FlowOrder
 ```
 
-运行时数据（默认）：
+目录内容：
 
 ```text
-%APPDATA%\FlowOrder\
-├── config.json
-├── location.json           # 仅使用自定义目录时存在，记录数据目录指针
-├── logs/                   # app.log、crash.log，轮转
-├── runs/                   # 运行产物（按保留天数清理）
-├── templates/              # 用户模板
-└── nodes/                  # 用户节点插件
+config.json
+secrets.bin          # DPAPI 加密的密钥库
+location.json        # 仅自定义目录时存在，固定位置的指针
+logs/                # app.log、crash.log，轮转
+runs/                # 运行产物
+templates/           # 用户模板
+nodes/               # 用户节点插件
+uploads/             # 文件上传
+outputs/             # 文件输出
+memory/              # 会话记忆
+triggers.json        # 触发器状态
 ```
 
-完整数据目录优先级：
-`--data-dir` > `FLOWORDER_DATA_DIR` > `%APPDATA%\FlowOrder\location.json` 指针 > 默认 `%APPDATA%\FlowOrder`。
+优先级：
+`--data-dir` > `FLOWORDER_DATA_DIR` > `%APPDATA%\FlowOrder\location.json` 指针 > 默认目录。
+
+设置页支持：
+
+- 查看当前/默认目录、各分区占用、磁盘可用；
+- 选择目录、打开目录；
+- **迁移并切换**（复制 config/templates/nodes，旧目录保留，重启生效）；
+- **恢复默认目录**；
+- **清理数据存储**按钮：清理 `runs/`、轮转日志、`tmp/`、`config.json.bad`；模板、节点、当前日志不会被自动删除；
+- 自动清理开关、保留天数、`crash.log` 上限、单文件上传上限。
 
 ---
 
-## 4. 数据存储与清理
+## 7. 模板格式与“节点内容会不会保存”
 
-在「设置 → 数据目录与清理」中：
+**会。** 模板保存时，每个节点的 `params` 会完整写入模板 JSON；例如模型节点的提供商、模型名、系统提示词、提示词模板、温度、思考强度，文件节点的路径，循环节点的数组 JSON，都会保存。运行时产生的 `node_outputs`、日志、运行结果**不会**写进模板，只保存在本次运行记录里。
 
-- 查看当前数据目录与各分区占用；原生窗口可直接“选择/打开”目录。
-- **迁移并切换**：复制 `config.json`、`templates/`、`nodes/` 到新目录并写指针；旧目录保留，需要用户自行删除。重启后生效。
-- **自动清理**：启动时执行一次，之后后台每 6 小时检查；可关闭。
-- **手动清理**：立即扫描并清理，返回文件数与释放字节。
-- 清理范围：`runs/`、`logs/app.log.*`、`logs/crash.log.*`、`*.tmp`、`config.json.bad`。
-- **不会清理**：`templates/*.json`、`nodes/**`、当前 `app.log`、当前 `crash.log`。
-- `max_log_mb`：`crash.log` 超过上限时，在启动阶段（faulthandler 打开前）轮转为 `crash.log.1`。
-
----
-
-## 5. 节点插件
-
-目录结构：
-
-```text
-nodes/my_node/
-├── manifest.json
-├── main.py
-└── requirements.txt   # 可选，仅说明；依赖需用户自行安装
-```
-
-`manifest.json`：
-
-```json
-{
-  "id": "my_node",
-  "name": "我的节点",
-  "description": "做一件小事",
-  "category": "工具",
-  "icon": "◆",
-  "version": "1.0.0",
-  "entry": "main.py",
-  "entry_class": "MyNode",
-  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
-  "output_ports": [{"name": "output", "type": "any", "label": "输出"}],
-  "params_schema": {
-    "type": "object",
-    "properties": {
-      "text": {"type": "string", "title": "文本", "default": ""}
-    }
-  },
-  "requires": {"python": ">=3.10"}
-}
-```
-
-`main.py`：
-
-```python
-from backend.node_base import BaseNode, PortSpec, register
-
-@register
-class MyNode(BaseNode):
-    type_name = "my_node"
-    display_name = "我的节点"
-    description = "做一件小事"
-    category = "工具"
-    icon = "◆"
-    input_ports = [PortSpec("input", "any", "输入")]
-    output_ports = [PortSpec("output", "any", "输出")]
-
-    def run(self, inputs, context):
-        context.log("", "收到输入", "info")
-        return {"output": self.params.get("text", "")}
-
-    def on_close(self):
-        pass
-```
-
-铁律：
-
-- `self` 只保存 manifest 参数；**运行数据只放 `context`**，否则并发运行会互相覆盖。
-- 依赖检查在加载前做；缺失时只禁用该插件。
-- 用户节点目录中的同 id 插件会覆盖内置插件。
-- 开发模式（`--dev` 或设置里开启）会轮询插件文件并热重载；运行中的实例继续用旧代码跑完。
-
-参数插值：
-
-- 节点参数中可用 `{{变量名}}` / `{{vars.变量名}}` 引用模板变量。
-- `{{env.NAME}}` 或 `${ENV:NAME}` 从系统环境变量读取，适合放 API Key，**不要把 Key 写进模板**。
-
----
-
-## 6. 模板格式
+API Key 不属于节点参数：节点只保存 `provider` 和 `model`，密钥由密钥库/环境变量提供。
 
 ```json
 {
   "schemaVersion": "1.0.0",
   "id": "hello_flow",
   "name": "你好，流序",
-  "description": "最小闭环",
   "variables": {"greeting": "你好"},
   "nodes": [
-    {"id": "start", "type": "start", "label": "开始", "params": {}, "x": 80, "y": 180},
-    {"id": "log", "type": "log", "label": "打印", "params": {"message": "{{greeting}}"}, "x": 400, "y": 180},
-    {"id": "end", "type": "end", "label": "结束", "params": {}, "x": 720, "y": 180}
+    {
+      "id": "log",
+      "type": "log",
+      "label": "打印",
+      "params": {"message": "{{greeting}}"},
+      "x": 400,
+      "y": 180
+    }
   ],
-  "edges": [
-    {"id": "e1", "source": "start", "target": "log", "source_port": "trigger", "target_port": "input"}
-  ]
+  "edges": []
 }
 ```
 
-- 只存节点类型名与参数，不嵌代码。
-- 结构校验：ID 唯一、边引用存在、无环；未知类型在加载/运行前给出明确提示。
-- 保存到用户模板目录；同 id 覆盖用户模板，内置模板不会被修改。
+参数插值：
 
----
-
-## 7. 内置节点
-
-| id | 名称 | 说明 |
-|---|---|---|
-| `start` | 开始 | 流程入口，可携带启动数据 |
-| `end` | 结束 | 收集上游结果 |
-| `http_request` | HTTP 请求 | 标准库 urllib，支持 GET/POST/PUT/PATCH/DELETE/HEAD |
-| `condition` | 条件判断 | truthy/equals/contains/regex/gt/lt，输出布尔结果 |
-| `delay` | 等待 | 可取消的秒级等待 |
-| `log` | 日志 | 写运行日志并透传输入 |
+- `{{变量名}}` / `{{vars.变量名}}` 引用模板变量；
+- `{{env.NAME}}` 或 `${ENV:NAME}` 从系统环境变量读取；
+- AI/文件/循环节点额外支持 `{{input.x}}`、`{{item.x}}`、`{{input.text}}`。
 
 ---
 
@@ -225,39 +217,38 @@ class MyNode(BaseNode):
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
-| GET | `/api/meta` | 版本、数据目录、节点数 |
+| GET | `/api/meta` | 版本、数据目录、当前/已配置端口 |
 | GET | `/api/nodes` | 节点 manifest + 插件状态 |
 | GET/POST | `/api/templates` | 列表/保存模板 |
 | GET/DELETE | `/api/templates/{id}` | 读取/删除用户模板 |
 | POST | `/api/runs` | 运行模板（`template_id` 或内联 `template`） |
 | GET | `/api/runs` / `/api/runs/{id}` | 运行列表/详情 |
 | POST | `/api/runs/{id}/cancel` | 取消运行 |
-| GET | `/api/config` / POST | 配置读写（存储策略即时生效，端口等需重启） |
-| GET | `/api/plugins` / POST `/api/plugins/reload` | 插件状态、全部重载 |
-| GET | `/api/storage` | 数据目录统计 |
-| POST | `/api/storage/cleanup` | 手动清理（`dry_run` 可选） |
-| POST | `/api/storage/migrate` | 迁移数据目录（`path`、`copy`） |
-| WS | `/ws` | 运行状态、节点状态、日志、插件事件 |
-
-WebSocket 消息都带 `run_id`；前端按 `run_id` 隔离显示。
+| GET/POST | `/api/config` | 配置读写（端口等重启生效） |
+| GET | `/api/providers` | 提供商与密钥状态（只返回掩码） |
+| POST/DELETE | `/api/providers/{id}/secret` | 加密保存/清除密钥 |
+| POST | `/api/providers/{id}/test` | 连通性测试 |
+| GET | `/api/network` | 代理状态 |
+| POST/DELETE | `/api/network/secret` | 加密保存/清除代理密码 |
+| POST | `/api/network/test` | 代理出口测试 |
+| POST | `/api/files/upload` | Base64 JSON 上传（无需 multipart） |
+| GET | `/api/files` / `/api/files/download` | 最近文件/受限下载 |
+| GET | `/api/automation` | 触发器状态 |
+| POST | `/api/automation/check` | 立即检查一次 |
+| GET/POST | `/api/storage` / `/cleanup` / `/migrate` | 统计/清理/迁移 |
+| WS | `/ws` | 运行状态、节点状态、日志、触发器事件 |
 
 ---
 
 ## 9. 测试
 
 ```powershell
+cd J:\Agent_Workspace\流序FlowOrder
+$env:PYTHONPATH='J:\Agent_Workspace\流序FlowOrder'
 python -m unittest discover -s tests -t . -v
 ```
 
-覆盖：
-
-- 模板结构、重复 id、环检测、分层。
-- hello 流程成功执行、未知节点失败、失败策略与下游跳过。
-- 数据清理（只清理目标，模板/节点保留）、迁移与指针解析。
-- 真实 uvicorn 启动后的 health/nodes/templates/run/storage API。
-- WebSocket hello（如果环境有 `websockets`）。
-
-测试会在 `.testdata/` 下创建隔离目录，不会碰 `%APPDATA%` 的真实数据。
+0.2 覆盖 34 项：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配、分支跳过、循环、文件输入输出、会话记忆、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
 
 ---
 
@@ -268,18 +259,18 @@ python -m pip install pyinstaller
 pyinstaller floworder.spec
 ```
 
-- 使用 `onedir`，产物在 `dist/FlowOrder/`。
-- `.spec` 已 `collect_all("webview")`，并收集 `frontend/`、`builtin_nodes/`、`templates/`。
-- 目标机器需要 WebView2 Runtime；装在 Program Files 时，用户数据仍写 `%APPDATA%`。
-- 使用 PyInstaller 窗口模式时无控制台，日志写入数据目录 `logs/app.log`。
+- `onedir`，产物在 `dist/FlowOrder/`。
+- `.spec` 已收集 `webview`、`frontend/`、`builtin_nodes/`、`templates/`。
+- 目标机器需要 WebView2 Runtime。
 
 ---
 
 ## 11. 安全与边界
 
-- 只监听 `127.0.0.1`；前端 API/WS 地址由 `window.location` 推导，没有端口注入。
-- API Key 只从环境变量读取（`{{env.NAME}}`），不要写入模板或提交到版本库。
-- 插件是本地 Python 代码，加载即执行；只加载可信插件。当前没有沙箱。
-- 模板与用户节点不会被自动清理；迁移默认复制、旧目录保留。
-- 运行历史、日志、广播队列都有上限；节点输出会截断，避免大响应撑爆内存。
-- 本工具面向可信本机环境，不提供多用户/远程访问能力。
+- 只监听 `127.0.0.1`；没有多用户/远程访问。
+- 模型密钥使用 Windows DPAPI 加密落盘 + 进程环境变量注入；不写入模板/配置/日志。
+- 代理密码同样加密；网络测试不会回显密码。
+- 文件下载接口只允许 `uploads/`、`outputs/` 下的路径，阻止 `..` 越界。
+- 插件是本地 Python 代码，加载即执行；只加载可信插件，当前没有插件沙箱。
+- 触发器和节点可以执行 HTTP、文件读写、进程检测；默认只对本机用户开放，请勿把端口暴露到局域网。
+- 运行历史、日志、广播队列有上限；节点输出会截断，避免大响应撑爆内存。

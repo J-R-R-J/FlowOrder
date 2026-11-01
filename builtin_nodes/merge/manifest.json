@@ -1,0 +1,28 @@
+{
+  "id": "merge",
+  "name": "合并",
+  "description": "汇总多个上游输出；可保留来源键、压平为数组或浅合并对象。",
+  "category": "逻辑",
+  "icon": "⊕",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "MergeNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入（可多条）"}],
+  "output_ports": [
+    {"name": "merged", "type": "any", "label": "合并结果"},
+    {"name": "items", "type": "array", "label": "数组"},
+    {"name": "count", "type": "integer", "label": "数量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "title": "合并方式",
+        "enum": ["array", "object", "last"],
+        "default": "array"
+      },
+      "include_source_key": {"type": "boolean", "title": "保留上游节点名作为键", "default": true}
+    }
+  }
+}

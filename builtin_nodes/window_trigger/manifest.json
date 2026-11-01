@@ -1,0 +1,26 @@
+{
+  "id": "window_trigger",
+  "name": "窗口触发",
+  "description": "检测前台窗口标题出现、持续存在或消失，适合“打开某应用后自动执行”。",
+  "category": "触发",
+  "icon": "▤",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "WindowTriggerNode",
+  "input_ports": [],
+  "output_ports": [{"name": "trigger", "type": "any", "label": "触发信息"}],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "enabled": {"type": "boolean", "title": "启用", "default": true},
+      "title_contains": {"type": "string", "title": "窗口标题包含", "default": "Visual Studio Code"},
+      "mode": {
+        "type": "string",
+        "title": "触发时机",
+        "enum": ["appeared", "present", "disappeared"],
+        "default": "appeared"
+      }
+    },
+    "required": ["title_contains"]
+  }
+}

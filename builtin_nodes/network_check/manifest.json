@@ -1,0 +1,27 @@
+{
+  "id": "network_check",
+  "name": "网络检测",
+  "description": "检测 HTTP 状态、TCP 端口或 DNS 解析；HTTP 检测会遵循设置中的代理。",
+  "category": "网络",
+  "icon": "◎",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "NetworkCheckNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "ok", "type": "boolean", "label": "是否可用"},
+    {"name": "result", "type": "dict", "label": "结果"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "check_type": {"type": "string", "title": "检测类型", "enum": ["http", "tcp", "dns"], "default": "http"},
+      "target": {"type": "string", "title": "地址 / 主机 / 主机:端口", "default": "https://www.baidu.com"},
+      "port": {"type": "integer", "title": "TCP 端口", "default": 443, "minimum": 1, "maximum": 65535},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 10, "minimum": 1, "maximum": 120},
+      "expected_status": {"type": "integer", "title": "期望 HTTP 状态码（0=任意 <400）", "default": 0, "minimum": 0, "maximum": 599},
+      "follow_redirects": {"type": "boolean", "title": "跟随重定向", "default": true}
+    },
+    "required": ["target"]
+  }
+}

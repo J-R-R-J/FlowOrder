@@ -1,0 +1,27 @@
+{
+  "id": "process_trigger",
+  "name": "进程触发",
+  "description": "检测指定进程/应用启动、退出或持续运行，满足条件时自动启动流程。",
+  "category": "触发",
+  "icon": "▣",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "ProcessTriggerNode",
+  "input_ports": [],
+  "output_ports": [{"name": "trigger", "type": "any", "label": "触发信息"}],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "enabled": {"type": "boolean", "title": "启用", "default": true},
+      "process_name": {"type": "string", "title": "进程名（可包含匹配）", "default": "notepad.exe"},
+      "exact": {"type": "boolean", "title": "精确匹配进程名", "default": false},
+      "mode": {
+        "type": "string",
+        "title": "触发时机",
+        "enum": ["started", "running", "stopped"],
+        "default": "started"
+      }
+    },
+    "required": ["process_name"]
+  }
+}

@@ -60,6 +60,23 @@ export const api = {
     request('/api/storage/cleanup', { method: 'POST', body: { dry_run: dryRun } }),
   migrateStorage: (path, copy = true) =>
     request('/api/storage/migrate', { method: 'POST', body: { path, copy } }),
+  providers: () => request('/api/providers'),
+  saveProviderKey: (id, apiKey) =>
+    request(`/api/providers/${encodeURIComponent(id)}/secret`, { method: 'POST', body: { api_key: apiKey } }),
+  deleteProviderKey: (id) =>
+    request(`/api/providers/${encodeURIComponent(id)}/secret`, { method: 'DELETE' }),
+  testProvider: (id, model = '') =>
+    request(`/api/providers/${encodeURIComponent(id)}/test`, { method: 'POST', body: { model } }),
+  files: (limit = 30) => request(`/api/files?limit=${limit}`),
+  uploadFile: (filename, base64) =>
+    request('/api/files/upload', { method: 'POST', body: { filename, data: base64 } }),
+  automation: () => request('/api/automation'),
+  checkAutomation: () => request('/api/automation/check', { method: 'POST' }),
+  network: () => request('/api/network'),
+  saveProxyPassword: (password) =>
+    request('/api/network/secret', { method: 'POST', body: { password } }),
+  deleteProxyPassword: () => request('/api/network/secret', { method: 'DELETE' }),
+  testNetwork: (url) => request('/api/network/test', { method: 'POST', body: { url } }),
 };
 
 export class WSClient {

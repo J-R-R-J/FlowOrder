@@ -26,6 +26,8 @@ def create_app(ctx: AppContext) -> FastAPI:
         loop = asyncio.get_running_loop()
         ctx.manager.attach_loop(loop)
         log.info("服务已就绪：%s", app.title)
+        if ctx.triggers is not None:
+            await ctx.triggers.start()
         if ctx.config.dev_mode:
             def on_reload(plugin_id: str, result: dict) -> None:
                 ctx.manager.broadcast_threadsafe(
@@ -45,6 +47,8 @@ def create_app(ctx: AppContext) -> FastAPI:
         finally:
             if ctx.watcher is not None:
                 ctx.watcher.stop()
+            if ctx.triggers is not None:
+                await ctx.triggers.stop()
             await ctx.run_service.shutdown()
             await ctx.manager.close_all()
             ctx.loader.close()

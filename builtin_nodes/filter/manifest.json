@@ -1,0 +1,32 @@
+{
+  "id": "filter",
+  "name": "过滤 / 去重",
+  "description": "按条件筛选数组、按字段去重并可限制数量，输出干净的 items。",
+  "category": "逻辑",
+  "icon": "⌁",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "FilterNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "items", "type": "array", "label": "结果"},
+    {"name": "count", "type": "integer", "label": "数量"},
+    {"name": "text", "type": "string", "label": "文本"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "field": {"type": "string", "title": "数组路径", "default": "items"},
+      "item_field": {"type": "string", "title": "每项取值字段", "default": ""},
+      "operator": {
+        "type": "string",
+        "title": "条件",
+        "enum": ["truthy", "equals", "not_equals", "contains", "not_contains", "regex", "gt", "lt", "exists"],
+        "default": "truthy"
+      },
+      "value": {"type": "string", "title": "比较值", "default": ""},
+      "dedupe_field": {"type": "string", "title": "去重字段（空=不去重）", "default": ""},
+      "limit": {"type": "integer", "title": "最多保留", "default": 50, "minimum": 1, "maximum": 1000}
+    }
+  }
+}

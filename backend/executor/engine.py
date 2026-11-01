@@ -33,6 +33,20 @@ _ENV_RE = re.compile(r"\{\{\s*env\.([A-Za-z_][\w]*)\s*\}\}")
 _ENV2_RE = re.compile(r"\$\{ENV:([A-Za-z_][\w]*)\}")
 
 
+def _active_ports_of(output: Any) -> set[str] | None:
+    """分支节点可通过 ``_active_ports`` 声明本次只激活哪些出边。"""
+    if not isinstance(output, dict):
+        return None
+    raw = output.get("_active_ports")
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        return {raw}
+    if isinstance(raw, (list, tuple, set)):
+        return {str(item) for item in raw if str(item)}
+    return None
+
+
 def _interpolate(value: Any, variables: dict[str, Any]) -> Any:
     """替换参数中的 {{var}} / {{env.NAME}}；只处理字符串，递归容器。"""
     if isinstance(value, str):
@@ -66,10 +80,12 @@ class WorkflowExecutor:
         registry: NodeRegistry,
         config: ExecutorConfig,
         broadcaster: ConnectionManager,
+        services: dict[str, Any] | None = None,
     ) -> None:
         self.registry = registry
         self.config = config
         self.broadcaster = broadcaster
+        self.services = services or {}
 
     # ------------------------------------------------------------------
     def execute(self, template: dict[str, Any], state: WorkflowRunState) -> dict[str, Any]:
@@ -89,6 +105,7 @@ class WorkflowExecutor:
             node_timeout=self.config.node_timeout,
             broadcaster=self.broadcaster,
             run_state=state,
+            services=self.services,
         )
         ctx.emit_run(
             status="running",
@@ -123,6 +140,9 @@ class WorkflowExecutor:
         ready: deque[str] = deque()
         running: dict[Any, str] = {}
         failed_nodes: list[str] = []
+        # switch 等分支节点输出 ``_active_ports``，只激活命中的出边。
+        active_ports: dict[str, set[str] | None] = {}
+        active_edges: set[str] = set()
         aborted = False
         workers = max(1, min(self.config.node_workers, len(nodes) or 1))
         pool = ThreadPoolExecutor(
@@ -144,7 +164,7 @@ class WorkflowExecutor:
                         if node_id in scheduled:
                             continue
                         parent_states = [statuses[parent] for parent in preds[node_id]]
-                        if all(item == "success" for item in parent_states):
+                        if not parent_states:
                             pending.discard(node_id)
                             scheduled.add(node_id)
                             ready.append(node_id)
@@ -162,6 +182,36 @@ class WorkflowExecutor:
                                 error="上游节点失败或跳过",
                             )
                             changed = True
+                        elif parent_states and all(
+                            item == "success" for item in parent_states
+                        ):
+                            incoming = pred_edges[node_id]
+                            matched = [
+                                edge
+                                for edge in incoming
+                                if str(edge["source"]) not in active_ports
+                                or active_ports[str(edge["source"])] is None
+                                or not edge.get("source_port")
+                                or str(edge.get("source_port") or "")
+                                in (active_ports[str(edge["source"])] or set())
+                            ]
+                            if incoming and not matched:
+                                pending.discard(node_id)
+                                statuses[node_id] = "skipped"
+                                state.node_states[node_id] = "skipped"
+                                ctx.emit_node(
+                                    node_id,
+                                    "skipped",
+                                    error="分支未命中，未执行",
+                                )
+                                changed = True
+                                continue
+                            for edge in matched:
+                                active_edges.add(str(edge.get("id") or f"{edge['source']}->{edge['target']}"))
+                            pending.discard(node_id)
+                            scheduled.add(node_id)
+                            ready.append(node_id)
+                            changed = True
 
                 # 2) 提交可运行节点
                 while ready and len(running) < workers:
@@ -174,7 +224,7 @@ class WorkflowExecutor:
                     future = pool.submit(
                         self._execute_node,
                         nodes[node_id],
-                        self._build_inputs(node_id, pred_edges, ctx),
+                        self._build_inputs(node_id, pred_edges, ctx, active_edges),
                         ctx,
                     )
                     running[future] = node_id
@@ -196,6 +246,7 @@ class WorkflowExecutor:
                     if ok:
                         statuses[node_id] = "success"
                         state.node_states[node_id] = "success"
+                        active_ports[node_id] = _active_ports_of(output)
                         ctx.emit_node(
                             node_id,
                             "success",
@@ -230,6 +281,7 @@ class WorkflowExecutor:
                     if ok:
                         statuses[node_id] = "success"
                         state.node_states[node_id] = "success"
+                        active_ports[node_id] = _active_ports_of(output)
                         ctx.emit_node(
                             node_id, "success", duration_ms=duration_ms, output=output
                         )
@@ -284,14 +336,19 @@ class WorkflowExecutor:
             pool.shutdown(wait=False, cancel_futures=True)
 
     # ------------------------------------------------------------------
+    @staticmethod
     def _build_inputs(
-        self,
         node_id: str,
         pred_edges: dict[str, list[dict[str, Any]]],
         ctx: RunContext,
+        active_edges: set[str],
     ) -> dict[str, Any]:
         inputs: dict[str, Any] = {}
-        edges = pred_edges.get(node_id) or []
+        edges = [
+            edge
+            for edge in (pred_edges.get(node_id) or [])
+            if str(edge.get("id") or f"{edge['source']}->{edge['target']}") in active_edges
+        ]
         for edge in edges:
             source = edge["source"]
             output = ctx.node_outputs.get(source, {})

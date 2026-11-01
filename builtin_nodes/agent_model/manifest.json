@@ -1,0 +1,62 @@
+{
+  "id": "agent_model",
+  "name": "模型调用",
+  "description": "调用 DeepSeek / Kimi / 通义千问 / GLM / 火山引擎等 OpenAI 兼容模型，支持提示词、思考强度与 JSON 输出。",
+  "category": "AI 模型",
+  "icon": "✦",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "AgentModelNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"},
+    {"name": "prompt", "type": "string", "label": "提示词"}
+  ],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "文本"},
+    {"name": "json", "type": "any", "label": "JSON"},
+    {"name": "usage", "type": "dict", "label": "用量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "provider": {
+        "type": "string",
+        "title": "模型提供商",
+        "enum": ["deepseek", "kimi", "qwen", "glm", "volcengine", "openai"],
+        "default": "deepseek"
+      },
+      "model": {"type": "string", "title": "模型 / 接入点", "default": ""},
+      "system_prompt": {
+        "type": "string",
+        "title": "系统提示词",
+        "format": "textarea",
+        "default": "你是一个严谨的工作流助手。只输出用户要求的内容。"
+      },
+      "prompt": {
+        "type": "string",
+        "title": "用户提示词",
+        "format": "textarea",
+        "default": "{{input.text}}"
+      },
+      "temperature": {"type": "number", "title": "温度", "default": 0.7, "minimum": 0, "maximum": 2},
+      "max_tokens": {"type": "integer", "title": "最大输出 Token", "default": 2048, "minimum": 1, "maximum": 65536},
+      "reasoning_effort": {
+        "type": "string",
+        "title": "思考强度",
+        "enum": ["auto", "minimal", "low", "medium", "high"],
+        "default": "auto"
+      },
+      "response_format": {
+        "type": "string",
+        "title": "输出格式",
+        "enum": ["text", "json"],
+        "default": "text"
+      },
+      "use_history": {"type": "boolean", "title": "使用上游 messages 作为对话历史", "default": false},
+      "batch": {"type": "boolean", "title": "批量模式（逐项调用）", "default": false},
+      "batch_field": {"type": "string", "title": "批量数组路径", "default": "items"},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 120, "minimum": 5, "maximum": 600}
+    },
+    "required": ["provider", "model"]
+  }
+}

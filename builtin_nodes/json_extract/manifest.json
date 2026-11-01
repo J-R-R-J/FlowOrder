@@ -1,0 +1,24 @@
+{
+  "id": "json_extract",
+  "name": "字段提取",
+  "description": "从 JSON / 上游对象中按点路径取值，可输出文本、JSON 与默认值。",
+  "category": "数据",
+  "icon": "｛｝",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "JsonExtractNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "value", "type": "any", "label": "值"},
+    {"name": "text", "type": "string", "label": "文本"},
+    {"name": "found", "type": "boolean", "label": "是否存在"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "path": {"type": "string", "title": "点路径（如 data.items.0.name）", "default": ""},
+      "default": {"type": "string", "title": "默认值", "default": ""},
+      "json_text": {"type": "string", "title": "额外 JSON（可选，优先于输入）", "format": "textarea", "default": ""}
+    }
+  }
+}

@@ -1,0 +1,102 @@
+"""模型提供商、加密密钥与连通性测试。"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Body, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..context import AppContext
+from ..providers import (
+    PROVIDERS,
+    ProviderError,
+    get_provider,
+    secret_name,
+    test_connection,
+)
+from ..secrets import SecretError
+
+
+class SecretRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    api_key: str = Field(min_length=1, max_length=8192)
+
+
+class TestRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    model: str = ""
+
+
+def build_router(ctx: AppContext) -> APIRouter:
+    router = APIRouter(tags=["providers"])
+
+    def _store():
+        if ctx.secrets is None:
+            raise HTTPException(status_code=503, detail="密钥库未初始化")
+        return ctx.secrets
+
+    @router.get("/api/providers")
+    def list_providers() -> dict:
+        store = _store()
+        return {
+            "providers": [provider.public(store) for provider in PROVIDERS],
+            "default_provider": ctx.config.agent.default_provider,
+            "default_model": ctx.config.agent.default_model,
+            "storage": {
+                "encrypted": store.path.exists(),
+                "backend": "Windows DPAPI（当前用户）",
+                "note": "密钥不会写入 config.json、模板或日志；保存后注入进程环境变量。",
+            },
+        }
+
+    @router.post("/api/providers/{provider_id}/secret")
+    def save_secret(provider_id: str, payload: SecretRequest = Body(...)) -> dict:
+        store = _store()
+        try:
+            provider = get_provider(provider_id)
+            store.set(secret_name(provider.id), payload.api_key, provider.env_names)
+        except SecretError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            **provider.public(store),
+            "message": f"已加密保存；当前进程已注入 {provider.env_names[0]}，重启后自动载入。",
+        }
+
+    @router.delete("/api/providers/{provider_id}/secret")
+    def delete_secret(provider_id: str) -> dict:
+        store = _store()
+        try:
+            provider = get_provider(provider_id)
+            store.delete(secret_name(provider.id), provider.env_names)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"ok": True, **provider.public(store)}
+
+    @router.post("/api/providers/{provider_id}/test")
+    def test_provider(provider_id: str, payload: TestRequest = Body(default=TestRequest())) -> dict:
+        store = _store()
+        try:
+            provider = get_provider(provider_id)
+            default_model = ctx.config.agent.default_model
+            if default_model and ctx.config.agent.default_provider != provider.id:
+                default_model = ""
+            model = (payload.model or default_model or (provider.models[0] if provider.models else "")).strip()
+            if not model:
+                raise ValueError("请填写模型名称")
+            result = test_connection(
+                provider_id=provider.id,
+                model=model,
+                config=ctx.config,
+                store=store,
+            )
+            return {"ok": True, "provider": provider.id, **result}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (ProviderError, SecretError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return router

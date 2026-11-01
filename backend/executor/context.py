@@ -22,6 +22,7 @@ class RunContext:
         node_timeout: float,
         broadcaster: ConnectionManager,
         run_state: WorkflowRunState,
+        services: dict[str, Any] | None = None,
     ) -> None:
         self.run_id = run_id
         self.template_id = template_id
@@ -31,6 +32,7 @@ class RunContext:
         self.node_timeout = max(1.0, float(node_timeout))
         self.broadcaster = broadcaster
         self.run_state = run_state
+        self.services = services or {}
         self.started_monotonic = time.monotonic()
 
     @property

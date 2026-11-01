@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "branch_loop_demo",
+  "name": "分支与循环",
+  "description": "多级判断 + 循环遍历 + 过滤，展示 if / elif / else 的自动跳过行为。",
+  "variables": {},
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "label": "样例数据",
+      "params": {"payload": "{\"package\":\"pro\",\"items\":[{\"name\":\"a\",\"score\":42},{\"name\":\"b\",\"score\":88},{\"name\":\"c\",\"score\":95}]}"},
+      "x": 70,
+      "y": 220
+    },
+    {
+      "id": "loop",
+      "type": "loop",
+      "label": "遍历 items",
+      "params": {
+        "source": "field",
+        "field": "payload.items",
+        "mode": "collect",
+        "items": "[]",
+        "template": "{{item}}",
+        "chunk_size": 5,
+        "max_items": 100
+      },
+      "x": 380,
+      "y": 160
+    },
+    {
+      "id": "filter",
+      "type": "filter",
+      "label": "高分项",
+      "params": {
+        "field": "items",
+        "item_field": "score",
+        "operator": "gt",
+        "value": "80",
+        "dedupe_field": "name",
+        "limit": 20
+      },
+      "x": 690,
+      "y": 160
+    },
+    {
+      "id": "switch",
+      "type": "switch",
+      "label": "套餐判断",
+      "params": {
+        "field": "payload.package",
+        "cases": "[{\"label\":\"免费版\",\"operator\":\"equals\",\"value\":\"free\"},{\"label\":\"专业版\",\"operator\":\"equals\",\"value\":\"pro\"}]",
+        "case_sensitive": false
+      },
+      "x": 380,
+      "y": 380
+    },
+    {
+      "id": "pro",
+      "type": "log",
+      "label": "专业版分支",
+      "params": {"message": "命中专业版：输出完整能力。", "level": "info"},
+      "x": 720,
+      "y": 340
+    },
+    {
+      "id": "free",
+      "type": "log",
+      "label": "免费版分支",
+      "params": {"message": "命中免费版：输出受限能力。", "level": "warning"},
+      "x": 720,
+      "y": 470
+    },
+    {
+      "id": "logs",
+      "type": "log",
+      "label": "高分结果",
+      "params": {"message": "高分项：{{input.count}} 个", "level": "info"},
+      "x": 1000,
+      "y": 160
+    }
+  ],
+  "edges": [
+    {"id": "e1", "source": "start", "target": "loop", "source_port": "trigger", "target_port": "input"},
+    {"id": "e2", "source": "loop", "target": "filter", "source_port": "items", "target_port": "input"},
+    {"id": "e3", "source": "filter", "target": "logs", "source_port": "count", "target_port": "input"},
+    {"id": "e4", "source": "start", "target": "switch", "source_port": "trigger", "target_port": "input"},
+    {"id": "e5", "source": "switch", "target": "pro", "source_port": "case_2", "target_port": "input"},
+    {"id": "e6", "source": "switch", "target": "free", "source_port": "case_1", "target_port": "input"}
+  ]
+}

@@ -6,6 +6,7 @@ import {
   catColor,
   categoryClass,
   edgePath,
+  nodeSummary,
   portList,
   portY,
   truncate,
@@ -107,6 +108,7 @@ export class Canvas {
     const element = makeElement('div', `node ${categoryClass(manifest.category)}`);
     if (manifest.missing) element.classList.add('missing');
     element.dataset.id = node.id;
+    element.dataset.nodeType = node.type;
     element.style.left = `${node.x}px`;
     element.style.top = `${node.y}px`;
     element.style.setProperty('--cat', catColor(manifest.category));
@@ -124,8 +126,14 @@ export class Canvas {
     head.append(icon, copy, dot);
     element.appendChild(head);
 
-    const desc = makeElement('div', 'node-desc', truncate(manifest.description || '尚无描述', 74));
+    const desc = makeElement('div', 'node-desc', truncate(manifest.description || '尚无描述', 72));
     element.appendChild(desc);
+
+    const meta = makeElement('div', 'node-meta');
+    const chip = makeElement('span', 'node-chip', nodeSummary(manifest, node));
+    chip.title = chip.textContent;
+    meta.appendChild(chip);
+    element.appendChild(meta);
 
     if (manifest.missing) {
       const badge = makeElement('span', 'node-badge', '未安装');
@@ -296,6 +304,10 @@ export class Canvas {
     document.getElementById('btn-fit')?.addEventListener('click', () => this.fitView());
     document.getElementById('btn-zoom-in')?.addEventListener('click', () => this.zoomAt(1.15));
     document.getElementById('btn-zoom-out')?.addEventListener('click', () => this.zoomAt(1 / 1.15));
+    document.getElementById('zoom-label')?.addEventListener('click', () => {
+      const rect = this.wrap.getBoundingClientRect();
+      this.zoomAt(1 / this.store.state.view.zoom, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    });
     document.getElementById('btn-auto-layout')?.addEventListener('click', () => {
       this.store.autoLayout();
       requestAnimationFrame(() => this.fitView());
@@ -531,7 +543,7 @@ export class Canvas {
       this.store.setView({ x: Math.max(60, rect.width / 2 - 600), y: 60, zoom: 1 });
       return;
     }
-    const padding = 90;
+    const padding = 24;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -544,7 +556,7 @@ export class Canvas {
     }
     const width = Math.max(1, maxX - minX);
     const height = Math.max(1, maxY - minY);
-    const zoom = Math.min(1.15, Math.max(MIN_ZOOM, Math.min(
+    const zoom = Math.min(1, Math.max(MIN_ZOOM, Math.min(
       (rect.width - padding * 2) / width,
       (rect.height - padding * 2) / height,
     )));

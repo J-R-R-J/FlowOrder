@@ -72,11 +72,17 @@ def _build_context(config, paths, version: str):
     from backend.executor.service import RunService
     from backend.executor.state import RunStore
     from backend.loader import PluginLoader
+    from backend.providers import provider_env_mapping
     from backend.registry import NodeRegistry
+    from backend.secrets import SecretStore
     from backend.templates_store import TemplateStore
+    from backend.triggers import TriggerService
     from backend.ws.manager import ConnectionManager
 
     from backend.config import builtin_nodes_dir, builtin_templates_dir
+
+    secrets = SecretStore(paths.root)
+    secrets.load_into_env(provider_env_mapping())
 
     registry = NodeRegistry()
     loader = PluginLoader(registry, builtin_nodes_dir(), paths.nodes_dir)
@@ -94,11 +100,26 @@ def _build_context(config, paths, version: str):
     manager = ConnectionManager()
     runs = RunStore(config.executor.max_runs, config.executor.log_limit)
     templates = TemplateStore(builtin_templates_dir(), paths.templates_dir)
+    services = {
+        "config": config,
+        "secrets": secrets,
+        "paths": paths,
+        "templates": templates,
+    }
     service = RunService(
         registry=registry,
         config=config.executor,
         broadcaster=manager,
         store=runs,
+        services=services,
+    )
+    trigger_service = TriggerService(
+        paths=paths,
+        config=config,
+        templates=templates,
+        runs=runs,
+        run_service=service,
+        broadcaster=manager,
     )
     return AppContext(
         paths=paths,
@@ -109,6 +130,8 @@ def _build_context(config, paths, version: str):
         templates=templates,
         runs=runs,
         run_service=service,
+        secrets=secrets,
+        triggers=trigger_service,
         version=version,
     )
 
@@ -179,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     ctx = _build_context(config, paths, __version__)
+    ctx.active_port = port
     app = create_app(ctx)
     config_kwargs = dict(
         app=app,
@@ -211,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     bind_port = _actual_port(server, port)
     url = f"http://127.0.0.1:{bind_port}"
     ctx.config.server.port = bind_port
+    ctx.active_port = bind_port
     logger.info("监听 %s", url)
     print(f"{APP_TITLE} {__version__}")
     print(f"  地址：{url}")

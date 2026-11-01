@@ -1,0 +1,22 @@
+{
+  "id": "schedule_trigger",
+  "name": "定时触发",
+  "description": "按间隔、每天或每周时间自动启动当前流程；手动运行时作为透传入口。",
+  "category": "触发",
+  "icon": "◷",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "ScheduleTriggerNode",
+  "input_ports": [],
+  "output_ports": [{"name": "trigger", "type": "any", "label": "触发信息"}],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "enabled": {"type": "boolean", "title": "启用", "default": true},
+      "mode": {"type": "string", "title": "频率", "enum": ["interval", "daily", "weekly"], "default": "daily"},
+      "interval_minutes": {"type": "integer", "title": "间隔分钟", "default": 30, "minimum": 1, "maximum": 10080},
+      "time": {"type": "string", "title": "时间 HH:MM", "default": "09:00"},
+      "weekdays": {"type": "string", "title": "星期（1=周一，逗号分隔）", "default": "1,2,3,4,5"}
+    }
+  }
+}

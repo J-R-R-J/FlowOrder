@@ -1,0 +1,48 @@
+{
+  "id": "loop",
+  "name": "循环 / 遍历",
+  "description": "接收数组或解析 JSON，逐项提取、模板化或分块；输出 items 可直接交给模型节点的批量模式。",
+  "category": "逻辑",
+  "icon": "↻",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "LoopNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "items", "type": "array", "label": "结果数组"},
+    {"name": "text", "type": "string", "label": "拼接文本"},
+    {"name": "count", "type": "integer", "label": "数量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": "string",
+        "title": "数组来源",
+        "enum": ["input", "json", "field"],
+        "default": "input"
+      },
+      "items": {
+        "type": "string",
+        "title": "JSON 数组（来源=json 时）",
+        "format": "textarea",
+        "default": "[]"
+      },
+      "field": {"type": "string", "title": "数组路径 / 每项字段", "default": ""},
+      "mode": {
+        "type": "string",
+        "title": "处理方式",
+        "enum": ["collect", "template", "chunk"],
+        "default": "collect"
+      },
+      "template": {
+        "type": "string",
+        "title": "逐项模板",
+        "format": "textarea",
+        "default": "{{item}}"
+      },
+      "chunk_size": {"type": "integer", "title": "分块大小", "default": 5, "minimum": 1, "maximum": 100},
+      "max_items": {"type": "integer", "title": "最大项数", "default": 100, "minimum": 1, "maximum": 1000}
+    }
+  }
+}

@@ -58,16 +58,56 @@ class StorageConfig(BaseModel):
     auto_cleanup: bool = True
     retention_days: int = Field(default=7, ge=1, le=365)
     max_log_mb: int = Field(default=10, ge=1, le=500)
+    max_upload_mb: int = Field(default=25, ge=1, le=200)
+    keep_uploads: bool = True
+
+
+class NetworkConfig(BaseModel):
+    """网络出口设置。代理密码只保存在加密密钥库，不写入本配置。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    proxy_mode: Literal["system", "none", "manual"] = "system"
+    http_proxy: str = ""
+    https_proxy: str = ""
+    no_proxy: str = "127.0.0.1,localhost"
+    proxy_username: str = ""
+    use_proxy_password: bool = True
+    request_timeout: float = Field(default=60.0, ge=5.0, le=600.0)
+
+
+class AutomationConfig(BaseModel):
+    """触发器轮询策略；默认开启，但没有带触发节点的模板时不会运行。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = True
+    poll_seconds: int = Field(default=5, ge=2, le=300)
+    schedule_enabled: bool = True
+    process_enabled: bool = True
+    allow_network_triggers: bool = True
+
+
+class AgentConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    default_provider: str = "deepseek"
+    default_model: str = ""
+    default_reasoning: Literal["auto", "minimal", "low", "medium", "high"] = "auto"
+    max_output_tokens: int = Field(default=4096, ge=64, le=65536)
 
 
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    schemaVersion: int = 1
+    schemaVersion: int = 2
     server: ServerConfig = Field(default_factory=ServerConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
     executor: ExecutorConfig = Field(default_factory=ExecutorConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    network: NetworkConfig = Field(default_factory=NetworkConfig)
+    automation: AutomationConfig = Field(default_factory=AutomationConfig)
+    agent: AgentConfig = Field(default_factory=AgentConfig)
     dev_mode: bool = False
 
 

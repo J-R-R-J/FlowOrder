@@ -1,0 +1,28 @@
+{
+  "id": "prompt_template",
+  "name": "提示词模板",
+  "description": "把变量、上游输入和系统角色组合成结构化提示词，交给模型节点复用。",
+  "category": "AI 模型",
+  "icon": "⌘",
+  "version": "0.2.0",
+  "entry": "main.py",
+  "entry_class": "PromptTemplateNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "提示词"},
+    {"name": "messages", "type": "array", "label": "消息"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "role": {"type": "string", "title": "角色", "default": "你是一个专业的 Agent，善于把复杂任务拆成可验证的步骤。"},
+      "template": {
+        "type": "string",
+        "title": "提示词内容",
+        "format": "textarea",
+        "default": "{{input}}\n\n请给出：1) 结论 2) 关键步骤 3) 风险与下一步。"
+      },
+      "append_input": {"type": "boolean", "title": "自动附加完整输入 JSON", "default": false}
+    }
+  }
+}

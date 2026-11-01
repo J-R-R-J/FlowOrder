@@ -1,0 +1,468 @@
+"""主流大模型提供商的兼容层。
+
+所有厂商都走 OpenAI 兼容的 ``/chat/completions``，差异集中在：
+
+- 鉴权环境变量名；
+- 思考强度字段（``reasoning_effort`` / ``enable_thinking`` / ``thinking``）；
+- 只接受部分采样参数的推理模型；
+- 响应里的正文与思考过程字段。
+
+这里只使用标准库 urllib，方便离线部署；不做流式输出。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Any
+
+from .config import AppConfig
+from .network import build_opener, describe_error
+from .secrets import SecretStore, masked
+
+log = logging.getLogger("floworder.providers")
+
+
+@dataclass(frozen=True)
+class Provider:
+    id: str
+    name: str
+    vendor: str
+    base_url: str
+    env_names: tuple[str, ...]
+    models: tuple[str, ...]
+    docs: str
+    note: str
+    reasoning: str = "none"  # none | effort | qwen | glm | volc
+    supports_json: bool = True
+    tags: tuple[str, ...] = field(default_factory=tuple)
+
+    def public(self, store: SecretStore) -> dict[str, Any]:
+        env_hit = next((name for name in self.env_names if os.environ.get(name)), "")
+        vault = store.get(secret_name(self.id))
+        value = vault or (os.environ.get(env_hit, "") if env_hit else "")
+        if vault and env_hit:
+            source = "vault+env"
+        elif vault:
+            source = "vault"
+        elif env_hit:
+            source = "env"
+        else:
+            source = "none"
+        return {
+            "id": self.id,
+            "name": self.name,
+            "vendor": self.vendor,
+            "base_url": self.base_url,
+            "env_names": list(self.env_names),
+            "models": list(self.models),
+            "docs": self.docs,
+            "note": self.note,
+            "reasoning": self.reasoning,
+            "supports_json": self.supports_json,
+            "tags": list(self.tags),
+            "configured": bool(value),
+            "masked": masked(value),
+            "source": source,
+        }
+
+
+PROVIDERS: tuple[Provider, ...] = (
+    Provider(
+        id="deepseek",
+        name="DeepSeek",
+        vendor="深度求索",
+        base_url="https://api.deepseek.com/v1",
+        env_names=("DEEPSEEK_API_KEY", "FLOWORDER_DEEPSEEK_API_KEY"),
+        models=("deepseek-chat", "deepseek-reasoner"),
+        docs="https://platform.deepseek.com/api_keys",
+        note="deepseek-reasoner 会自动移除 temperature 等采样参数。",
+        reasoning="none",
+        tags=("推理", "性价比"),
+    ),
+    Provider(
+        id="kimi",
+        name="Kimi",
+        vendor="月之暗面",
+        base_url="https://api.moonshot.cn/v1",
+        env_names=("MOONSHOT_API_KEY", "KIMI_API_KEY", "FLOWORDER_KIMI_API_KEY"),
+        models=("kimi-k2-turbo-preview", "kimi-k2-0905-preview", "moonshot-v1-32k", "moonshot-v1-128k"),
+        docs="https://platform.moonshot.cn/console/api-keys",
+        note="模型名可手动填写；长上下文模型按量计费。",
+        reasoning="none",
+        tags=("长文本", "Agent"),
+    ),
+    Provider(
+        id="qwen",
+        name="通义千问",
+        vendor="阿里云百炼",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        env_names=("DASHSCOPE_API_KEY", "QWEN_API_KEY", "FLOWORDER_QWEN_API_KEY"),
+        models=("qwen-max", "qwen-plus", "qwen-turbo", "qwen3-max", "qwen3-235b-a22b"),
+        docs="https://bailian.console.aliyun.com/",
+        note="Qwen3 使用 enable_thinking；思考模式与 JSON 输出可能互斥。",
+        reasoning="qwen",
+        tags=("中文", "工具调用"),
+    ),
+    Provider(
+        id="glm",
+        name="GLM",
+        vendor="智谱 AI",
+        base_url="https://open.bigmodel.cn/api/paas/v4",
+        env_names=("ZHIPUAI_API_KEY", "GLM_API_KEY", "FLOWORDER_GLM_API_KEY"),
+        models=("glm-4.6", "glm-4.5", "glm-4-plus", "glm-4-flash"),
+        docs="https://open.bigmodel.cn/usercenter/apikeys",
+        note="GLM-4.5/4.6 使用 thinking.type 控制深度思考。",
+        reasoning="glm",
+        tags=("中文", "推理"),
+    ),
+    Provider(
+        id="volcengine",
+        name="火山引擎",
+        vendor="字节跳动",
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        env_names=("ARK_API_KEY", "VOLCENGINE_API_KEY", "FLOWORDER_VOLCENGINE_API_KEY"),
+        models=("doubao-seed-1-6", "doubao-1-5-pro-32k", "ep-20250101000000-xxxxx"),
+        docs="https://console.volcengine.com/ark",
+        note="通常需要填写方舟推理接入点 ID（ep-...）。",
+        reasoning="volc",
+        tags=("豆包", "低延迟"),
+    ),
+    Provider(
+        id="openai",
+        name="OpenAI",
+        vendor="OpenAI",
+        base_url="https://api.openai.com/v1",
+        env_names=("OPENAI_API_KEY", "FLOWORDER_OPENAI_API_KEY"),
+        models=("gpt-4.1", "gpt-4.1-mini", "o4-mini"),
+        docs="https://platform.openai.com/api-keys",
+        note="如使用兼容网关，可直接改基础地址后填写模型名。",
+        reasoning="effort",
+        tags=("通用", "推理"),
+    ),
+)
+
+PROVIDER_BY_ID = {provider.id: provider for provider in PROVIDERS}
+
+
+def secret_name(provider_id: str) -> str:
+    return f"provider:{provider_id}"
+
+
+def get_provider(provider_id: str) -> Provider:
+    provider = PROVIDER_BY_ID.get((provider_id or "").strip())
+    if provider is None:
+        raise ValueError(f"未知模型提供商：{provider_id}")
+    return provider
+
+
+def provider_env_mapping() -> dict[str, tuple[str, ...]]:
+    return {secret_name(provider.id): provider.env_names for provider in PROVIDERS}
+
+
+def resolve_api_key(provider: Provider, store: SecretStore) -> str:
+    for env_name in provider.env_names:
+        value = os.environ.get(env_name, "").strip()
+        if value:
+            return value
+    return store.get(secret_name(provider.id)).strip()
+
+
+def _endpoint(provider: Provider, path: str = "/chat/completions") -> str:
+    return provider.base_url.rstrip("/") + path
+
+
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                text = item.get("text") or item.get("content")
+                if text:
+                    parts.append(str(text))
+            elif item:
+                parts.append(str(item))
+        return "\n".join(parts)
+    if content is None:
+        return ""
+    return str(content)
+
+
+def _apply_reasoning(provider: Provider, model: str, payload: dict[str, Any], effort: str) -> None:
+    effort = (effort or "auto").lower()
+    if effort in {"", "auto", "off", "none"}:
+        if provider.id == "qwen" and "qwen3" in model.lower():
+            payload["enable_thinking"] = False
+        return
+    if provider.reasoning == "effort":
+        payload["reasoning_effort"] = "low" if effort == "minimal" else effort
+    elif provider.reasoning == "qwen":
+        payload["enable_thinking"] = True
+    elif provider.reasoning == "glm":
+        payload["thinking"] = {"type": "enabled"}
+    elif provider.reasoning == "volc":
+        payload["thinking"] = {"type": "enabled"}
+    # DeepSeek / Kimi 由模型本身决定，不发送非标准字段。
+
+
+def build_payload(
+    provider: Provider,
+    *,
+    model: str,
+    messages: list[dict[str, Any]],
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str = "auto",
+    response_format: str = "text",
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+    }
+    if max_tokens:
+        payload["max_tokens"] = int(max_tokens)
+    if temperature is not None and not (provider.id == "deepseek" and "reasoner" in model.lower()):
+        payload["temperature"] = max(0.0, min(2.0, float(temperature)))
+    _apply_reasoning(provider, model, payload, reasoning_effort)
+    if response_format == "json" and provider.supports_json:
+        payload["response_format"] = {"type": "json_object"}
+    if provider.id == "deepseek" and "reasoner" in model.lower():
+        payload.pop("response_format", None)
+        payload.pop("temperature", None)
+    return payload
+
+
+def _strip_optional(payload: dict[str, Any]) -> dict[str, Any]:
+    """厂商拒绝未知字段时的降级版本。"""
+    changed = dict(payload)
+    for key in (
+        "response_format",
+        "reasoning_effort",
+        "enable_thinking",
+        "thinking",
+        "temperature",
+        "max_tokens",
+    ):
+        changed.pop(key, None)
+    return changed
+
+
+def _post_json(
+    url: str,
+    payload: dict[str, Any],
+    api_key: str,
+    config: AppConfig,
+    store: SecretStore,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "User-Agent": "FlowOrder/0.2 (+local)",
+        },
+    )
+    opener = build_opener(config.network, store)
+    effective_timeout = float(timeout or config.network.request_timeout)
+    try:
+        with opener.open(request, timeout=effective_timeout) as response:
+            raw = response.read(8 * 1024 * 1024)
+            status = int(response.status)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(4 * 1024 * 1024)
+        status = int(exc.code)
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            data = {}
+        message = ""
+        if isinstance(data, dict):
+            error = data.get("error")
+            if isinstance(error, dict):
+                message = str(error.get("message") or error.get("code") or "")
+            elif error:
+                message = str(error)
+            message = message or str(data.get("message") or data.get("detail") or "")
+        message = message or raw.decode("utf-8", errors="replace")[:500]
+        if api_key:
+            message = message.replace(api_key, "***")
+        raise ProviderHTTPError(status, message or f"HTTP {status}", data) from exc
+    except urllib.error.URLError as exc:
+        raise ProviderNetworkError(describe_error(exc).replace(api_key, "***")) from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        snippet = raw.decode("utf-8", errors="replace")[:500]
+        raise ProviderProtocolError(f"响应不是 JSON：{snippet}") from exc
+    if not isinstance(data, dict):
+        raise ProviderProtocolError("响应 JSON 不是对象")
+    data.setdefault("_http_status", status)
+    return data
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, message: str, *, status: int = 0, body: Any = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.body = body
+
+
+class ProviderHTTPError(ProviderError):
+    def __init__(self, status: int, message: str, body: Any = None) -> None:
+        super().__init__(message, status=status, body=body)
+
+
+class ProviderNetworkError(ProviderError):
+    pass
+
+
+class ProviderProtocolError(ProviderError):
+    pass
+
+
+def chat(
+    *,
+    provider_id: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    config: AppConfig,
+    store: SecretStore,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str = "auto",
+    response_format: str = "text",
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    provider = get_provider(provider_id)
+    model = (model or "").strip()
+    if not model:
+        raise ValueError("请填写模型名称")
+    api_key = resolve_api_key(provider, store)
+    if not api_key:
+        envs = " / ".join(provider.env_names)
+        raise ValueError(
+            f"{provider.name} 尚未配置 API Key。请到「设置 → 模型与密钥」加密保存，"
+            f"或设置环境变量 {envs}。"
+        )
+    payload = build_payload(
+        provider,
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+        response_format=response_format,
+    )
+    url = _endpoint(provider)
+    started = time.perf_counter()
+    attempts = [payload]
+    attempts.append(_strip_optional(payload))
+    attempts.append(
+        {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+        }
+    )
+    last_error: ProviderError | None = None
+    data: dict[str, Any] = {}
+    for index, candidate in enumerate(attempts):
+        if index and candidate == attempts[index - 1]:
+            continue
+        try:
+            data = _post_json(url, candidate, api_key, config, store, timeout=timeout)
+            break
+        except ProviderHTTPError as exc:
+            last_error = exc
+            text = str(exc).lower()
+            retryable = exc.status == 400 and any(
+                token in text
+                for token in (
+                    "unknown",
+                    "unsupported",
+                    "invalid",
+                    "not support",
+                    "extra",
+                    "parameter",
+                    "temperature",
+                    "response_format",
+                )
+            )
+            if not retryable:
+                raise
+            log.info("提供商拒绝可选参数，自动降级重试：%s", exc)
+    else:
+        raise last_error or ProviderProtocolError("模型请求失败")
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        error = data.get("error")
+        if isinstance(error, dict):
+            raise ProviderProtocolError(str(error.get("message") or error))
+        raise ProviderProtocolError(f"响应中没有 choices：{json.dumps(data, ensure_ascii=False)[:500]}")
+    message = choices[0].get("message") if isinstance(choices[0], dict) else {}
+    if not isinstance(message, dict):
+        message = {}
+    text = _message_text(message.get("content")).strip()
+    reasoning = _message_text(message.get("reasoning_content") or message.get("reasoning")).strip()
+    finish_reason = choices[0].get("finish_reason")
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    if not text and not reasoning:
+        raise ProviderProtocolError("模型返回了空内容")
+    return {
+        "text": text,
+        "reasoning": reasoning,
+        "finish_reason": finish_reason,
+        "usage": usage,
+        "model": data.get("model") or model,
+        "provider": provider.id,
+        "provider_name": provider.name,
+        "elapsed_ms": elapsed_ms,
+        "raw": data,
+    }
+
+
+def test_connection(
+    *,
+    provider_id: str,
+    model: str,
+    config: AppConfig,
+    store: SecretStore,
+    timeout: float = 30.0,
+) -> dict[str, Any]:
+    result = chat(
+        provider_id=provider_id,
+        model=model,
+        messages=[
+            {"role": "system", "content": "You are a connectivity probe. Reply with exactly: pong"},
+            {"role": "user", "content": "ping"},
+        ],
+        config=config,
+        store=store,
+        temperature=0.0,
+        max_tokens=16,
+        reasoning_effort="auto",
+        response_format="text",
+        timeout=timeout,
+    )
+    return {
+        "ok": True,
+        "latency_ms": result["elapsed_ms"],
+        "reply": result["text"][:200],
+        "model": result["model"],
+        "usage": result["usage"],
+    }
