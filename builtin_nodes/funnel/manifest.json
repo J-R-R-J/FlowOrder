@@ -1,16 +1,14 @@
 {
   "id": "funnel",
   "name": "漏斗",
-  "description": "按条目汇总上游数据与字段；用户配置覆盖上游字段，空值不输出，数据与字段分别从两个端口输出。",
+  "description": "纵向漏斗条目；每个条目独立接入上游数据与字段，+ 增加条目，字段配置覆盖上游、空值不输出，数据与字段分端口输出。",
   "category": "数据",
   "icon": "▽",
   "version": "0.4.0",
   "entry": "main.py",
   "entry_class": "FunnelNode",
   "input_ports": [
-    {"name": "trigger", "type": "any", "label": "触发"},
-    {"name": "data", "type": "any", "label": "上游数据"},
-    {"name": "fields", "type": "dict", "label": "上游字段"}
+    {"name": "trigger", "type": "any", "label": "触发", "multiple": false}
   ],
   "output_ports": [
     {"name": "data", "type": "array", "label": "数据"},
@@ -29,7 +27,7 @@
       "entries": {
         "type": "string",
         "title": "漏斗条目（JSON 数组）",
-        "description": "每个条目可写 {\"field\":\"temperature\",\"value\":0.7} 或 {\"fields\":{...}}；用户配置覆盖上游字段，空值不输出。",
+        "description": "每个条目写作 {\"fields\":{...}}；条目在界面上用 + 增加，配置字段会覆盖上游同名字段，空值不输出。",
         "format": "textarea",
         "default": "[]"
       },

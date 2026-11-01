@@ -5,7 +5,9 @@ import {
   clampNumericParams,
   clone,
   defaultParams,
+  funnelEntriesJson,
   normalizeTemplate,
+  portList,
   uid,
   wouldCreateCycle,
 } from './model.js';
@@ -122,6 +124,14 @@ export class Store {
   // ---------------------------------------------------------------
   loadTemplate(raw, { dirty = false } = {}) {
     const template = normalizeTemplate(raw);
+    const legacyFunnels = new Set(
+      template.edges
+        .filter((edge) => edge.target_port === 'data' || edge.target_port === 'fields')
+        .map((edge) => edge.target),
+    );
+    for (const node of template.nodes) {
+      if (node.type === 'funnel' && legacyFunnels.has(node.id)) node.legacy_ports = true;
+    }
     this.state.template = {
       id: template.id,
       name: template.name,
@@ -285,6 +295,20 @@ export class Store {
     this.markDirty();
   }
 
+  /** 写入漏斗条目，并移除因条目减少而失效的端口连线。 */
+  updateFunnelEntries(id, entries, { history = false } = {}) {
+    const node = this.nodeById(id);
+    if (!node) return;
+    if (history) this.pushHistory();
+    node.params = { ...(node.params || {}), entries: funnelEntriesJson(entries) };
+    const ports = new Set(portList(this.manifestFor(node.type), 'in', node).map((port) => port.name));
+    this.state.edges = this.state.edges.filter(
+      (edge) => !(edge.target === id && edge.target_port && !ports.has(edge.target_port)),
+    );
+    this.markDirty();
+    this.emit('graph');
+  }
+
   setNodePosition(id, x, y) {
     const node = this.nodeById(id);
     if (!node) return;
@@ -319,6 +343,17 @@ export class Store {
     if (source === target) return { ok: false, error: '节点不能连接到自身' };
     if (!this.nodeById(source) || !this.nodeById(target)) {
       return { ok: false, error: '节点不存在' };
+    }
+    const targetNode = this.nodeById(target);
+    const targetPorts = portList(this.manifestFor(targetNode.type), 'in', targetNode);
+    const portSpec = targetPorts.find((port) => port.name === targetPort);
+    if (portSpec && portSpec.multiple === false) {
+      const occupied = this.state.edges.some(
+        (edge) => edge.target === target && (edge.target_port || '') === portSpec.name,
+      );
+      if (occupied) {
+        return { ok: false, error: `「${portSpec.label}」只能连接一根线` };
+      }
     }
     const duplicate = this.state.edges.some(
       (edge) =>

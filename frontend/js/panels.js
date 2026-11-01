@@ -3,11 +3,13 @@
 import { api } from './api.js';
 import {
   CATEGORIES,
+  FUNNEL_LIMIT,
   catColor,
   categoryClass,
   formatDateTime,
   formatDuration,
   formatTime,
+  funnelEntries,
   escapeHtml,
   truncate,
 } from './model.js';
@@ -42,6 +44,35 @@ function button(text, className = 'btn', onClick) {
   node.type = 'button';
   if (onClick) node.addEventListener('click', onClick);
   return node;
+}
+
+function funnelValueText(value) {
+  if (value === null) return 'null';
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value ?? '');
+}
+
+function parseFunnelValue(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return '';
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (trimmed === 'null') return null;
+  if (/^[\[{]/.test(trimmed)) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return text;
+    }
+  }
+  return text;
 }
 
 function statusPill(status) {
@@ -587,10 +618,15 @@ export class Panels {
     const paramsSection = el('div', 'inspector-section');
     paramsSection.appendChild(el('h3', '', '参数'));
     const form = el('div');
-    const skip = node.type === 'detector' ? new Set(['target']) : new Set();
+    const skip = new Set();
+    if (node.type === 'detector') skip.add('target');
+    if (node.type === 'funnel') skip.add('entries');
     this.buildSchemaForm(form, node, manifest, skip);
     if (node.type === 'detector') {
       form.appendChild(this.buildDetectorTargetControl(node));
+    }
+    if (node.type === 'funnel') {
+      form.appendChild(this.buildFunnelEntriesControl(node));
     }
     if (node.type === 'agent_model' || node.type === 'intent') {
       const keyRow = el('div', 'settings-actions');
@@ -659,6 +695,143 @@ export class Panels {
     }
   }
 
+  buildFunnelEntriesControl(node) {
+    const wrap = el('div', 'funnel-editor');
+    const entries = funnelEntries(node);
+    const run = this.store.activeRun();
+    const output = run?.nodeOutputs?.[node.id];
+    const runData = Array.isArray(output?.data) ? output.data : [];
+
+    const commit = ({ history = false } = {}) => {
+      this.store.updateFunnelEntries(node.id, entries, { history });
+    };
+
+    const rebuild = () => {
+      wrap.replaceChildren();
+      if (node.legacy_ports) {
+        wrap.appendChild(
+          el(
+            'div',
+            'warn-note',
+            '这个漏斗来自旧版共享端口：数据/字段仍从「旧版」端口进入，会按旧规则运行。重新连到各条目的数据/字段端口后即可使用新的逐条目规则。',
+          ),
+        );
+      }
+      wrap.appendChild(
+        el(
+          'div',
+          'field-desc',
+          '每个漏斗条目对应左侧一对外部端口：数据端口接收原始数据，字段端口接收上游字段。用户填写会覆盖上游同名字段；空值不会输出。',
+        ),
+      );
+
+      entries.forEach((entry, index) => {
+        const card = el('div', 'funnel-edit-entry');
+        const head = el('div', 'funnel-edit-head');
+        head.appendChild(el('span', 'funnel-edit-title', `条目 ${index + 1}`));
+
+        const edge = this.store.state.edges.find(
+          (item) => item.target === node.id && item.target_port === `entry${index + 1}_data`,
+        );
+        const source = edge ? this.store.nodeById(edge.source) : null;
+        const latest = runData[index];
+        const sourceText = source ? `上游：${source.label || source.id}` : '上游数据端口未连接';
+        const latestText = latest !== undefined
+          ? `最近：${truncate(typeof latest === 'string' ? latest : JSON.stringify(latest), 26)}`
+          : '';
+        head.appendChild(el('span', 'funnel-edit-source', [sourceText, latestText].filter(Boolean).join(' · ')));
+
+        const removeEntry = el('button', 'icon-btn danger', '×');
+        removeEntry.type = 'button';
+        removeEntry.title = '删除这个漏斗条目';
+        removeEntry.addEventListener('click', () => {
+          entries.splice(index, 1);
+          commit({ history: true });
+          rebuild();
+        });
+        head.appendChild(removeEntry);
+        card.appendChild(head);
+
+        const fieldsBox = el('div', 'funnel-edit-fields');
+        for (const [fieldKey, fieldValue] of Object.entries(entry.fields || {})) {
+          const row = el('div', 'funnel-field-row');
+          const keyInput = el('input');
+          keyInput.type = 'text';
+          keyInput.placeholder = '字段名';
+          keyInput.value = fieldKey;
+          let currentKey = fieldKey;
+
+          const valueInput = el('input');
+          valueInput.type = 'text';
+          valueInput.placeholder = '值（数字/布尔/JSON 自动解析）';
+          valueInput.value = funnelValueText(fieldValue);
+
+          keyInput.addEventListener('change', () => {
+            const nextKey = keyInput.value.trim();
+            if (!nextKey) {
+              keyInput.value = currentKey;
+              return;
+            }
+            if (nextKey === currentKey) return;
+            if (Object.prototype.hasOwnProperty.call(entry.fields, nextKey)) {
+              keyInput.value = currentKey;
+              this.toast(`字段「${nextKey}」已存在`, 'warning');
+              return;
+            }
+            entry.fields[nextKey] = entry.fields[currentKey];
+            delete entry.fields[currentKey];
+            currentKey = nextKey;
+            commit();
+          });
+
+          valueInput.addEventListener('change', () => {
+            entry.fields[currentKey] = parseFunnelValue(valueInput.value);
+            valueInput.value = funnelValueText(entry.fields[currentKey]);
+            commit();
+          });
+
+          const removeField = el('button', 'icon-btn danger', '×');
+          removeField.type = 'button';
+          removeField.title = '删除字段';
+          removeField.addEventListener('click', () => {
+            delete entry.fields[currentKey];
+            commit({ history: true });
+            rebuild();
+          });
+
+          row.append(keyInput, valueInput, removeField);
+          fieldsBox.appendChild(row);
+        }
+
+        const addField = button('＋ 添加字段', 'btn small subtle', () => {
+          let number = 1;
+          let name = '字段';
+          while (Object.prototype.hasOwnProperty.call(entry.fields, name)) {
+            number += 1;
+            name = `字段${number}`;
+          }
+          entry.fields[name] = '';
+          commit({ history: true });
+          rebuild();
+        });
+        card.append(fieldsBox, addField);
+        wrap.appendChild(card);
+      });
+
+      const addEntry = button('＋ 增加漏斗条目', 'btn small', () => {
+        entries.push({ fields: {} });
+        commit({ history: true });
+        rebuild();
+      });
+      addEntry.disabled = entries.length >= FUNNEL_LIMIT;
+      if (addEntry.disabled) addEntry.title = `最多 ${FUNNEL_LIMIT} 个条目`;
+      wrap.appendChild(addEntry);
+    };
+
+    rebuild();
+    return wrap;
+  }
+
   buildDetectorTargetControl(node) {
     const field = el('div', 'field');
     field.appendChild(el('label', '', '侦测目标（一对一）'));
@@ -688,7 +861,7 @@ export class Panels {
     });
     field.appendChild(select);
     field.appendChild(
-      el('div', 'field-desc', '每个侦测器只检查一个节点；留空时检查与它直接相连的上游节点。'),
+      el('div', 'field-desc', '每个侦测器只检查一个节点，输入端口只允许接一根线；留空时检查与它直接相连的上游节点。'),
     );
     return field;
   }

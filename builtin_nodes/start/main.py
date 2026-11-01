@@ -41,7 +41,7 @@ class StartNode(BaseNode):
         if isinstance(declared, dict):
             context.variables.update(declared)
         context.log("", "流程开始", "info")
-        return {"payload": payload, "variables": dict(context.variables)}
+        return {"trigger": payload, "payload": payload, "variables": dict(context.variables)}
 
     def on_close(self) -> None:
         pass

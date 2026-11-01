@@ -1,15 +1,18 @@
 /* 画布：节点渲染、拖动、连线、缩放平移、小地图与自动布局。 */
 
 import {
+  FUNNEL_LIMIT,
   NODE_H,
   NODE_W,
   cardFields,
   catColor,
   categoryClass,
   edgePath,
+  funnelEntries,
+  nodeHeight,
   nodeSummary,
   portList,
-  portY,
+  portPosition,
   truncate,
 } from './model.js';
 
@@ -106,12 +109,14 @@ export class Canvas {
 
   createNodeElement(node) {
     const manifest = this.store.manifestFor(node.type);
+    const height = nodeHeight(manifest, node);
     const element = makeElement('div', `node ${categoryClass(manifest.category)}`);
     if (manifest.missing) element.classList.add('missing');
     element.dataset.id = node.id;
     element.dataset.nodeType = node.type;
     element.style.left = `${node.x}px`;
     element.style.top = `${node.y}px`;
+    element.style.height = `${height}px`;
     element.style.setProperty('--cat', catColor(manifest.category));
 
     element.appendChild(makeElement('div', 'node-accent')).style.background = catColor(manifest.category);
@@ -130,24 +135,28 @@ export class Canvas {
     const desc = makeElement('div', 'node-desc', truncate(manifest.description || '尚无描述', 72));
     element.appendChild(desc);
 
-    const fields = cardFields(manifest, node);
-    if (fields.length) {
-      const fieldList = makeElement('div', 'node-fields');
-      for (const field of fields) {
-        const row = makeElement('div', 'node-field');
-        const label = makeElement('span', 'node-field-label', field.label);
-        const value = makeElement('span', 'node-field-value', field.value);
-        value.title = `${field.label}：${field.value}`;
-        row.append(label, value);
-        fieldList.appendChild(row);
-      }
-      element.appendChild(fieldList);
+    if (manifest.id === 'funnel') {
+      element.appendChild(this.buildFunnelBody(node));
     } else {
-      const meta = makeElement('div', 'node-meta');
-      const chip = makeElement('span', 'node-chip', nodeSummary(manifest, node));
-      chip.title = chip.textContent;
-      meta.appendChild(chip);
-      element.appendChild(meta);
+      const fields = cardFields(manifest, node);
+      if (fields.length) {
+        const fieldList = makeElement('div', 'node-fields');
+        for (const field of fields) {
+          const row = makeElement('div', 'node-field');
+          const label = makeElement('span', 'node-field-label', field.label);
+          const value = makeElement('span', 'node-field-value', field.value);
+          value.title = `${field.label}：${field.value}`;
+          row.append(label, value);
+          fieldList.appendChild(row);
+        }
+        element.appendChild(fieldList);
+      } else {
+        const meta = makeElement('div', 'node-meta');
+        const chip = makeElement('span', 'node-chip', nodeSummary(manifest, node));
+        chip.title = chip.textContent;
+        meta.appendChild(chip);
+        element.appendChild(meta);
+      }
     }
 
     if (manifest.missing) {
@@ -155,18 +164,73 @@ export class Canvas {
       element.appendChild(badge);
     }
 
-    const inputs = portList(manifest, 'in');
+    const inputs = portList(manifest, 'in', node);
     inputs.forEach((port, index) => {
-      element.appendChild(this.createPort(node, port, 'in', index, inputs.length));
+      element.appendChild(this.createPort(node, manifest, port, 'in', index, inputs.length, height));
     });
-    const outputs = portList(manifest, 'out');
+    const outputs = portList(manifest, 'out', node);
     outputs.forEach((port, index) => {
-      element.appendChild(this.createPort(node, port, 'out', index, outputs.length));
+      element.appendChild(this.createPort(node, manifest, port, 'out', index, outputs.length, height));
     });
     return element;
   }
 
-  createPort(node, port, direction, index, count) {
+  buildFunnelBody(node) {
+    const entries = funnelEntries(node);
+    const body = makeElement('div', 'funnel-body');
+    const run = this.store.activeRun();
+    const output = run?.nodeOutputs?.[node.id];
+    const runData = Array.isArray(output?.data) ? output.data : [];
+    const fieldsByEntry = Array.isArray(output?.fields) ? output.fields : [];
+
+    entries.forEach((entry, index) => {
+      const edge = this.store.state.edges.find(
+        (item) => item.target === node.id && item.target_port === `entry${index + 1}_data`,
+      );
+      const source = edge ? this.store.nodeById(edge.source) : null;
+      const row = makeElement('div', 'funnel-entry');
+      const rowHead = makeElement('div', 'funnel-entry-head');
+      rowHead.append(
+        makeElement('span', 'funnel-entry-index', String(index + 1).padStart(2, '0')),
+        makeElement('span', 'funnel-entry-source', source ? source.label || source.id : '未接入数据'),
+      );
+      row.appendChild(rowHead);
+
+      const boxes = makeElement('div', 'funnel-entry-boxes');
+      const dataBox = makeElement('div', 'funnel-box');
+      dataBox.appendChild(makeElement('span', 'funnel-box-label', '原始数据'));
+      const latest = runData[index];
+      const dataText = latest !== undefined
+        ? truncate(typeof latest === 'string' ? latest : JSON.stringify(latest), 22)
+        : source
+          ? '等待运行'
+          : '—';
+      dataBox.appendChild(makeElement('span', 'funnel-box-value', dataText));
+
+      const fieldBox = makeElement('div', 'funnel-box');
+      fieldBox.appendChild(makeElement('span', 'funnel-box-label', '字段'));
+      const latestFields = fieldsByEntry[index];
+      const keys = latestFields && typeof latestFields === 'object'
+        ? Object.keys(latestFields)
+        : Object.keys(entry.fields || {});
+      fieldBox.appendChild(
+        makeElement('span', 'funnel-box-value', keys.length ? keys.join(' · ') : '继承上游'),
+      );
+      boxes.append(dataBox, fieldBox);
+      row.appendChild(boxes);
+      body.appendChild(row);
+    });
+
+    const add = makeElement('button', 'funnel-add', '＋ 增加条目');
+    add.type = 'button';
+    add.dataset.funnelAdd = '1';
+    add.disabled = entries.length >= FUNNEL_LIMIT;
+    if (add.disabled) add.title = `最多 ${FUNNEL_LIMIT} 个条目`;
+    body.appendChild(add);
+    return body;
+  }
+
+  createPort(node, manifest, port, direction, index, count, height = NODE_H) {
     const element = makeElement(
       'div',
       `port port-${direction}`,
@@ -175,7 +239,7 @@ export class Canvas {
     element.dataset.port = port.name;
     element.dataset.direction = direction;
     element.dataset.type = port.type;
-    element.style.top = `${portY(index, count) - 6}px`;
+    element.style.top = `${portPosition(manifest, node, direction, index, count, height) - 6}px`;
     element.title = `${port.label || port.name} · ${port.type}`;
     const label = makeElement('span', 'port-label', port.label || port.name);
     element.appendChild(label);
@@ -213,14 +277,28 @@ export class Canvas {
     if (!source || !target) return '';
     const sourceManifest = this.store.manifestFor(source.type);
     const targetManifest = this.store.manifestFor(target.type);
-    const outputs = portList(sourceManifest, 'out');
-    const inputs = portList(targetManifest, 'in');
+    const outputs = portList(sourceManifest, 'out', source);
+    const inputs = portList(targetManifest, 'in', target);
     const outIndex = Math.max(0, outputs.findIndex((port) => port.name === edge.source_port));
     const inIndex = Math.max(0, inputs.findIndex((port) => port.name === edge.target_port));
     const x1 = source.x + NODE_W;
-    const y1 = source.y + portY(outIndex, Math.max(outputs.length, 1));
+    const y1 = source.y + portPosition(
+      sourceManifest,
+      source,
+      'out',
+      outIndex,
+      Math.max(outputs.length, 1),
+      nodeHeight(sourceManifest, source),
+    );
     const x2 = target.x;
-    const y2 = target.y + portY(inIndex, Math.max(inputs.length, 1));
+    const y2 = target.y + portPosition(
+      targetManifest,
+      target,
+      'in',
+      inIndex,
+      Math.max(inputs.length, 1),
+      nodeHeight(targetManifest, target),
+    );
     return edgePath(x1, y1, x2, y2);
   }
 
@@ -342,6 +420,13 @@ export class Canvas {
     const nodeId = nodeElement.dataset.id;
     const node = this.store.nodeById(nodeId);
     if (!node) return;
+    const funnelAdd = event.target.closest('[data-funnel-add]');
+    if (funnelAdd) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.addFunnelEntry(node);
+      return;
+    }
     if (port && port.dataset.direction === 'out') {
       this.startConnection(node, port.dataset.port, port);
       return;
@@ -357,6 +442,17 @@ export class Canvas {
       moved: false,
       history: false,
     };
+  }
+
+  addFunnelEntry(node) {
+    const entries = funnelEntries(node);
+    if (entries.length >= FUNNEL_LIMIT) {
+      this.notify(`漏斗最多 ${FUNNEL_LIMIT} 个条目`, 'warning');
+      return;
+    }
+    entries.push({ fields: {} });
+    this.store.updateFunnelEntries(node.id, entries, { history: true });
+    this.store.selectNode(node.id);
   }
 
   onEdgePointerDown(event) {
@@ -385,10 +481,17 @@ export class Canvas {
 
   startConnection(node, sourcePort, portElement) {
     const manifest = this.store.manifestFor(node.type);
-    const outputs = portList(manifest, 'out');
+    const outputs = portList(manifest, 'out', node);
     const index = Math.max(0, outputs.findIndex((port) => port.name === sourcePort));
     const startX = node.x + NODE_W;
-    const startY = node.y + portY(index, Math.max(outputs.length, 1));
+    const startY = node.y + portPosition(
+      manifest,
+      node,
+      'out',
+      index,
+      Math.max(outputs.length, 1),
+      nodeHeight(manifest, node),
+    );
     this.connection = {
       source: node.id,
       sourcePort,
@@ -457,7 +560,8 @@ export class Canvas {
       } else if (nodeElement && nodeElement.dataset.id !== this.connection.source) {
         const node = this.store.nodeById(nodeElement.dataset.id);
         if (node) {
-          const inputs = portList(this.store.manifestFor(node.type), 'in');
+          const manifest = this.store.manifestFor(node.type);
+          const inputs = portList(manifest, 'in', node);
           if (inputs.length) {
             const targetPort = this.findPortElement(node.id, inputs[0].name, 'in');
             if (targetPort) target = { port: targetPort, nodeId: node.id, portName: inputs[0].name };
@@ -474,10 +578,18 @@ export class Canvas {
       let endY = point.y;
       if (target) {
         const targetNode = this.store.nodeById(target.nodeId);
-        const inputs = portList(this.store.manifestFor(targetNode.type), 'in');
+        const manifest = this.store.manifestFor(targetNode.type);
+        const inputs = portList(manifest, 'in', targetNode);
         const index = Math.max(0, inputs.findIndex((portItem) => portItem.name === target.portName));
         endX = targetNode.x;
-        endY = targetNode.y + portY(index, Math.max(inputs.length, 1));
+        endY = targetNode.y + portPosition(
+          manifest,
+          targetNode,
+          'in',
+          index,
+          Math.max(inputs.length, 1),
+          nodeHeight(manifest, targetNode),
+        );
       }
       const dx = Math.max(30, Math.abs(endX - this.connection.startX) * 0.42);
       this.preview.setAttribute(
@@ -564,10 +676,11 @@ export class Canvas {
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const node of nodes) {
+      const height = nodeHeight(this.store.manifestFor(node.type), node);
       minX = Math.min(minX, node.x);
       minY = Math.min(minY, node.y);
       maxX = Math.max(maxX, node.x + NODE_W);
-      maxY = Math.max(maxY, node.y + NODE_H);
+      maxY = Math.max(maxY, node.y + height);
     }
     const width = Math.max(1, maxX - minX);
     const height = Math.max(1, maxY - minY);
@@ -613,10 +726,11 @@ export class Canvas {
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const node of nodes) {
+      const height = nodeHeight(this.store.manifestFor(node.type), node);
       minX = Math.min(minX, node.x);
       minY = Math.min(minY, node.y);
       maxX = Math.max(maxX, node.x + NODE_W);
-      maxY = Math.max(maxY, node.y + NODE_H);
+      maxY = Math.max(maxY, node.y + height);
     }
     const pad = 10;
     const scale = Math.min((width - pad * 2) / Math.max(1, maxX - minX), (height - pad * 2) / Math.max(1, maxY - minY));
@@ -628,7 +742,7 @@ export class Canvas {
       const x = offsetX + (node.x - minX) * scale;
       const y = offsetY + (node.y - minY) * scale;
       const w = Math.max(3, NODE_W * scale);
-      const h = Math.max(2, NODE_H * scale);
+      const h = Math.max(2, nodeHeight(this.store.manifestFor(node.type), node) * scale);
       const manifest = this.store.manifestFor(node.type);
       ctx.fillStyle = catColor(manifest.category);
       ctx.globalAlpha = 0.75;

@@ -120,7 +120,95 @@ export function defaultParams(manifest) {
   return params;
 }
 
-export function portList(manifest, direction) {
+export const FUNNEL_LIMIT = 8;
+
+function funnelRawEntries(node) {
+  const raw = node?.params?.entries;
+  if (typeof raw !== 'string') return raw;
+  try {
+    return JSON.parse(raw || '[]');
+  } catch {
+    return [];
+  }
+}
+
+export function normalizeFunnelEntry(entry, index = 0) {
+  const source = entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {};
+  let fields = source.fields && typeof source.fields === 'object' && !Array.isArray(source.fields)
+    ? { ...source.fields }
+    : null;
+  if (!fields) {
+    const fieldName = source.field || source.name || source.key;
+    if (fieldName) {
+      fields = { [String(fieldName)]: source.value };
+    } else {
+      fields = {};
+      for (const [key, value] of Object.entries(source)) {
+        if (!['id', 'label', 'data', 'fields', 'inherit'].includes(key)) fields[key] = value;
+      }
+    }
+  }
+  return {
+    id: String(source.id || `entry_${index + 1}`),
+    fields,
+  };
+}
+
+/** 读取漏斗条目；兼容旧版 JSON 字符串、对象和 {field,value} 写法。 */
+export function funnelEntries(node) {
+  let list = funnelRawEntries(node);
+  if (list && !Array.isArray(list) && typeof list === 'object') list = [list];
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, FUNNEL_LIMIT).map((entry, index) => normalizeFunnelEntry(entry, index));
+}
+
+export function funnelEntriesJson(entries) {
+  return JSON.stringify(
+    (entries || []).slice(0, FUNNEL_LIMIT).map((entry, index) => ({
+      id: entry.id || `entry_${index + 1}`,
+      fields: entry.fields && typeof entry.fields === 'object' ? entry.fields : {},
+    })),
+  );
+}
+
+/** 每个漏斗条目在左侧生成“数据 / 字段”一对端口。 */
+export function funnelPorts(node) {
+  const ports = [{ name: 'trigger', type: 'any', label: '触发', multiple: false }];
+  funnelEntries(node).forEach((entry, index) => {
+    const number = index + 1;
+    ports.push({
+      name: `entry${number}_data`,
+      type: 'any',
+      label: `条目 ${number} · 数据`,
+      multiple: false,
+    });
+    ports.push({
+      name: `entry${number}_fields`,
+      type: 'dict',
+      label: `条目 ${number} · 字段`,
+      multiple: false,
+    });
+  });
+  // 旧模板用共享的 data / fields 端口；保留它们，避免升级后连线对不上。
+  if (node?.legacy_ports) {
+    ports.push(
+      { name: 'data', type: 'any', label: '旧版 · 上游数据', multiple: false },
+      { name: 'fields', type: 'dict', label: '旧版 · 上游字段', multiple: false },
+    );
+  }
+  return ports;
+}
+
+const FUNNEL_OUTPUTS = [
+  { name: 'data', type: 'array', label: '数据', multiple: true },
+  { name: 'fields', type: 'array', label: '字段', multiple: true },
+  { name: 'count', type: 'integer', label: '数量', multiple: true },
+];
+
+export function portList(manifest, direction, node = null) {
+  if (manifest?.id === 'funnel') {
+    return direction === 'in' ? funnelPorts(node) : FUNNEL_OUTPUTS.map((port) => ({ ...port }));
+  }
   const key = direction === 'in' ? 'input_ports' : 'output_ports';
   const raw = manifest?.[key];
   if (Array.isArray(raw) && raw.length) {
@@ -137,11 +225,36 @@ export function portList(manifest, direction) {
   return [];
 }
 
-export function portY(index, count) {
+export function nodeHeight(manifest, node) {
+  if (manifest?.id === 'funnel') {
+    return Math.max(NODE_H, 118 + funnelEntries(node).length * 55);
+  }
+  return NODE_H;
+}
+
+export function portY(index, count, height = NODE_H) {
   const top = HEADER_H + 14;
-  const bottom = NODE_H - 34;
+  const bottom = height - 34;
   if (count <= 1) return (top + bottom) / 2;
   return top + (index * (bottom - top)) / (count - 1);
+}
+
+/** 漏斗左侧端口对齐到卡片里的条目行；其余节点均分高度。 */
+export function portPosition(manifest, node, direction, index, count, height = NODE_H) {
+  if (manifest?.id === 'funnel') {
+    if (direction === 'out') {
+      // 与设计图一致：数据和字段从右下角汇总输出。
+      return height - 74 + index * 24;
+    }
+    const name = funnelPorts(node)[index]?.name || '';
+    if (name === 'trigger') return HEADER_H + 8;
+    const match = /^entry(\d+)_(data|fields)$/.exec(name);
+    if (match) {
+      const row = Number(match[1]) - 1;
+      return 80 + row * 51 + (match[2] === 'data' ? 13 : 31);
+    }
+  }
+  return portY(index, count, height);
 }
 
 const CARD_PRIORITY = {
@@ -262,7 +375,7 @@ export function nodeSummary(manifest, node) {
     case 'broadcast_receive':
       return `监听 · ${params.name || 'main'}`;
     case 'funnel':
-      return `${params.mode === 'sequential' ? '顺序' : '并发'} · ${Array.isArray(safeJson(params.entries, [])) ? safeJson(params.entries, []).length : 0} 条`;
+      return `${params.mode === 'sequential' ? '顺序' : '并发'} · ${funnelEntries(node).length} 条`;
     case 'schedule_trigger':
       return params.mode === 'interval'
         ? `每 ${params.interval_minutes || 30} 分钟`

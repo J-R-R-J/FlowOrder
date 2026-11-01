@@ -11,10 +11,10 @@ from backend.util import json_safe
 class DetectorNode(BaseNode):
     type_name = "detector"
     display_name = "侦测器"
-    description = "一对一侦测指定节点是否工作，输出工作状态、节点状态与详情。"
+    description = "一对一侦测指定节点是否工作；输入端口只接一根线，输出工作状态、节点状态与详情。"
     category = "工具"
     icon = "◉"
-    input_ports = [PortSpec("input", "any", "触发 / 输入")]
+    input_ports = [PortSpec("input", "any", "触发 / 输入", multiple=False)]
     output_ports = [
         PortSpec("working", "boolean", "是否工作"),
         PortSpec("status", "string", "节点状态"),

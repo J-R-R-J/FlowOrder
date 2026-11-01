@@ -1,13 +1,13 @@
 {
   "id": "detector",
   "name": "侦测器",
-  "description": "一对一侦测指定节点是否工作，输出 working、status 与 detail；可在目标未结束时等待。",
+  "description": "一对一侦测指定节点是否工作；输入端口只接一根线，输出 working、status 与 detail。",
   "category": "工具",
   "icon": "◉",
   "version": "0.4.0",
   "entry": "main.py",
   "entry_class": "DetectorNode",
-  "input_ports": [{"name": "input", "type": "any", "label": "触发 / 输入"}],
+  "input_ports": [{"name": "input", "type": "any", "label": "触发 / 输入", "multiple": false}],
   "output_ports": [
     {"name": "working", "type": "boolean", "label": "是否工作"},
     {"name": "status", "type": "string", "label": "节点状态"},

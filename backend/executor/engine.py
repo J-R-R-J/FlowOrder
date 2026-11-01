@@ -382,8 +382,13 @@ class WorkflowExecutor:
             output = ctx.node_outputs.get(source, {})
             inputs[source] = output
             source_port = edge.get("source_port")
-            if source_port and isinstance(output, dict) and source_port in output:
-                value = output[source_port]
+            if source_port:
+                # 端口名不一定出现在输出字典里（例如开始节点的 trigger 端口
+                # 承载整份 payload）；此时把整个输出传给目标端口。
+                if isinstance(output, dict):
+                    value = output.get(source_port, output)
+                else:
+                    value = output
                 target_port = str(edge.get("target_port") or source_port)
                 # 文件/历史这类端口允许一条边连一个对象；同一端口有多条边时
                 # 聚合成数组，模型节点就能一次收到多个附件。

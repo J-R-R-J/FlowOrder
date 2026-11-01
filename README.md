@@ -88,16 +88,16 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 | id | 名称 | 说明 |
 |---|---|---|
 | `text` | 文本处理 | trim / upper / lower / replace / regex_replace / regex_extract / split / join / substring / strip_html / length / json_pretty；输出 `text` / `items` / `count` / `json` |
-| `funnel` | 漏斗 | 按条目汇总上游数据与字段；用户条目覆盖上游字段，空值不输出；`data` 与 `fields` 从两个独立端口输出，另有 `count` |
+| `funnel` | 漏斗 | 纵向条目列表，底部 `+` 增加条目；每个条目左侧有独立的「数据 / 字段」输入端口，字段配置覆盖上游、空值不输出；`data` 与 `fields` 从两个独立端口输出，另有 `count` |
 | `broadcast_send` | 发送广播 | 只有输入端口、没有输出端口；把数据或 `true` 发到具名频道，支持顺延时长、动态时长路径、数组拆包；发送端无冷却 |
 | `broadcast_receive` | 接收广播 | 没有输入端口；绑定一个广播名称并触发下游，接收端独立冷却、冷却期数据包直接丢弃；支持 collect / first 两种接收方式 |
-| `detector` | 侦测器 | 一对一侦测指定节点（ID 或名称），可等待目标结束，输出 `working` / `status` / `detail`；属性面板提供目标下拉框 |
+| `detector` | 侦测器 | 一对一侦测指定节点（ID 或名称），可等待目标结束，输出 `working` / `status` / `detail`；输入端口只允许接一根线，属性面板提供目标下拉框 |
 | `code` | 代码 / 脚本 | 执行 Python、PowerShell 或 CMD。Python 使用 `data` 或 `main(data)`；PowerShell（`powershell` / `ps1` / `psl`）使用 `$FlowInput` / `$FlowOutput`；CMD 可用 `%FLOWORDER_INPUT_FILE%` / `%FLOWORDER_OUTPUT_FILE%`。脚本以当前用户权限在本机运行 |
 | `flow_state` | 流程状态 | 本次运行内共享键值状态，set / get / delete / list / clear；解决非相邻节点之间的数据传递 |
 
 Python 代码节点返回的 `result` 或 `main(data)` 返回值会被序列化为 `json`；PowerShell/CMD 的输出文件或标准输出会尝试解析为 JSON。代码节点有独立超时，默认 30 秒，最大 120 秒。
 
-**漏斗语义**：`data` 输入可以是单个值或数组；`fields` 输入可以是单个对象或与数据对齐的数组。`entries` 是 JSON 数组，每项支持 `{"field":"temperature","value":0.7}` 或 `{"fields":{...}}`；条目按顺序与数据对齐，只有一个条目时会应用到所有数据。用户条目覆盖上游字段，`None` 与空字符串不输出。输出 `data` 与 `fields` 是两个对齐的数组，不再混在一个对象里。
+**漏斗语义**：漏斗卡片是纵向条目列表，底部 `+` 增加条目（最多 8 条）；每个条目对应左侧一对端口 `entryN_data` / `entryN_fields`。数据端口接收原始数据（列表会按条展开），字段端口接收上游字段；条目里手动填写的字段覆盖上游同名字段，`None` 与空字符串不输出，`false` / `0` 会保留。关闭“继承上游字段”后只使用条目配置。顶部 `trigger` 端口只接一根线，明确收到 `false` 触发时漏斗输出空。输出 `data` 与 `fields` 是两个对齐的数组。`mode` 记录并发/顺序意图，漏斗本身只负责汇总，下游仍是一次运行；需要逐条处理时接 `loop`。旧模板的共享 `data` / `fields` 端口会以「旧版」端口保留，旧的 `{"field":"temperature","value":0.7}` 条目写法也仍然兼容。
 
 **广播语义**：广播只在同一次运行内存在。发送端发完即结束，没有冷却；接收端在首次接收瞬间按数据包里的 `duration` 进入独立冷却，冷却期内到达的包直接丢弃、不排队。一个接收端只绑定一个名称，多个接收端可监听同名广播。执行器会为接收端预留额外线程，并在所有发送端结束后关闭频道，避免等待死锁。由于 DAG 节点每次运行只执行一次，接收端默认用 `collect` 收集本次窗口内的包并通过 `packets` 输出；需要“收到第一个就往下走”时改用 `first`。单频道最多保留 1000 个数据包。
 
@@ -305,7 +305,7 @@ $env:PYTHONPATH='J:\Agent_Workspace\流序FlowOrder'
 python -m unittest discover -s tests -t . -v
 ```
 
-0.4 覆盖 **55 项**：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配与负值钳制、模型列表解析、分支汇合、if/else 与意图路由、文本处理、Python/PowerShell/CMD 代码节点、流程状态、知识库写入/检索、SQLite CRUD、直接回复、循环、文件输入输出与文件引用、会话记忆、模型历史/附件消息、漏斗分端口、一对一侦测、广播收发与无发送端跳过、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
+0.4 覆盖 **58 项**：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配与负值钳制、模型列表解析、分支汇合、if/else 与意图路由、文本处理、Python/PowerShell/CMD 代码节点、流程状态、知识库写入/检索、SQLite CRUD、直接回复、循环、文件输入输出与文件引用、会话记忆、模型历史/附件消息、漏斗逐条目端口与字段覆盖、一对一侦测与单线约束、广播收发与无发送端跳过、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
 
 ---
 
