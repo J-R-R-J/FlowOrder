@@ -101,7 +101,9 @@ async function boot() {
 }
 
 function bindNavigation() {
-  document.querySelectorAll('[data-view]').forEach((button) => {
+  // 只绑定顶部导航按钮。#app 自身也用 data-view 标记当前页面，
+  // 若用 [data-view] 会把整个应用外壳一起绑上，页面内任意点击都会触发重渲染。
+  document.querySelectorAll('.main-nav [data-view]').forEach((button) => {
     button.addEventListener('click', () => showView(button.dataset.view));
   });
   document.getElementById('btn-settings')?.addEventListener('click', () => openSettings());
@@ -115,18 +117,21 @@ function bindNavigation() {
 
 function showView(name, { updateHash = true } = {}) {
   if (!['workflow', 'templates', 'runs', 'settings'].includes(name)) return;
+  const previous = currentView;
   currentView = name;
   document.getElementById('app').dataset.view = name;
   for (const view of ['workflow', 'templates', 'runs', 'settings']) {
     document.getElementById(`view-${view}`)?.classList.toggle('hidden', view !== name);
   }
-  for (const item of document.querySelectorAll('[data-view]')) {
+  for (const item of document.querySelectorAll('.main-nav [data-view]')) {
     item.classList.toggle('active', item.dataset.view === name);
   }
   if (updateHash) {
     const next = name === 'workflow' ? '' : `#${name}`;
     if ((location.hash || '') !== next) history.replaceState(null, '', next || location.pathname);
   }
+  // 重复点击当前导航不应重建页面，否则设置页里已输入但未保存的内容会被清空。
+  if (previous === name) return;
   if (name === 'templates') templatesPage?.render();
   if (name === 'runs') runsPage?.render();
   if (name === 'settings') settingsView?.show();
@@ -134,6 +139,7 @@ function showView(name, { updateHash = true } = {}) {
 }
 
 function openSettings(section = 'providers') {
+  if (currentView === 'settings' && settingsView?.section === section) return;
   showView('settings');
   settingsView?.show(section);
 }

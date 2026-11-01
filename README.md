@@ -93,7 +93,8 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 在「设置 → 模型与密钥」中配置：
 
 - 提供商：DeepSeek、Kimi（月之暗面）、通义千问（阿里云百炼）、GLM（智谱）、火山引擎（方舟）、OpenAI。
-- 每个提供商可保存、测试、清除密钥。
+- 每个提供商可保存、测试、清除密钥；“获取可用模型”会调用该厂商的 `/models` 接口列出模型，并可一键填入默认模型。
+- “测试连通”和“获取可用模型”都支持直接使用输入框中**尚未保存**的 Key；留空时才读取已保存密钥/环境变量。
 - **API Key 不写入 `config.json`、模板或日志**。
 - 保存时使用 **Windows DPAPI（当前用户）** 加密写入数据目录 `secrets.bin`；同时注入当前进程的环境变量，节点通过环境变量/密钥库读取。
 - 界面只显示掩码和来源；不会回传明文。
@@ -227,7 +228,8 @@ API Key 不属于节点参数：节点只保存 `provider` 和 `model`，密钥�
 | GET/POST | `/api/config` | 配置读写（端口等重启生效） |
 | GET | `/api/providers` | 提供商与密钥状态（只返回掩码） |
 | POST/DELETE | `/api/providers/{id}/secret` | 加密保存/清除密钥 |
-| POST | `/api/providers/{id}/test` | 连通性测试 |
+| POST | `/api/providers/{id}/test` | 连通性测试（可带临时 `api_key`） |
+| POST | `/api/providers/{id}/models` | 获取可用模型（可带临时 `api_key`；不支持时回退内置建议） |
 | GET | `/api/network` | 代理状态 |
 | POST/DELETE | `/api/network/secret` | 加密保存/清除代理密码 |
 | POST | `/api/network/test` | 代理出口测试 |
@@ -248,7 +250,7 @@ $env:PYTHONPATH='J:\Agent_Workspace\流序FlowOrder'
 python -m unittest discover -s tests -t . -v
 ```
 
-0.2 覆盖 34 项：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配、分支跳过、循环、文件输入输出、会话记忆、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
+0.2 覆盖 36 项：原有 schema/engine/storage/API，加上 DPAPI 密钥往返与明文检查、厂商 payload 适配、模型列表解析、分支跳过、循环、文件输入输出、会话记忆、触发时间计算、代理密码脱敏等。测试在 `.testdata/` 下创建隔离目录，不碰真实 `%APPDATA%` 数据。
 
 ---
 

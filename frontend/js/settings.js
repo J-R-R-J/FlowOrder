@@ -25,6 +25,30 @@ function input(type, value, placeholder = '') {
   return node;
 }
 
+function numberInput(value, { min, max, step = 1 } = {}) {
+  const node = input('number', value);
+  node.step = String(step);
+  if (min !== undefined) node.min = String(min);
+  if (max !== undefined) node.max = String(max);
+  return node;
+}
+
+function clampInt(value, min, max, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function checkboxRow(checked, text) {
+  // 用 div 而不是 label，避免 field() 再包一层 label 形成非法的嵌套 label。
+  const row = el('div', 'field-check');
+  const box = el('input');
+  box.type = 'checkbox';
+  box.checked = Boolean(checked);
+  row.append(box, el('span', '', text));
+  return { row, box };
+}
+
 function select(options, value) {
   const node = el('select');
   for (const [key, label] of options) {
@@ -198,18 +222,32 @@ export class SettingsView {
       config.agent?.default_provider || 'deepseek',
     );
     const modelInput = input('text', config.agent?.default_model || '', '留空则使用提供商的首个模型');
+    const modelList = el('datalist');
+    modelList.id = 'default-model-options';
+    modelInput.setAttribute('list', modelList.id);
+    const updateModelSuggestions = (providerId) => {
+      const item = providerData.find((entry) => entry.id === providerId);
+      modelList.replaceChildren(...(item?.models || []).map((name) => {
+        const option = el('option');
+        option.value = name;
+        return option;
+      }));
+    };
+    updateModelSuggestions(providerSelect.value);
+    providerSelect.addEventListener('change', () => updateModelSuggestions(providerSelect.value));
     const reasoning = select(
       [['auto', '自动'], ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高']],
       config.agent?.default_reasoning || 'auto',
     );
-    const maxTokens = input('number', config.agent?.max_output_tokens || 4096);
+    const maxTokens = numberInput(config.agent?.max_output_tokens || 4096, { min: 1, max: 131072 });
     const grid = el('div', 'settings-grid');
     grid.append(
       field('默认提供商', providerSelect, '新建模型节点时的默认选择。'),
-      field('默认模型 / 接入点', modelInput, '火山引擎通常填写 ep-... 接入点 ID。'),
+      field('默认模型 / 接入点', modelInput, '可从下方提供商卡片「获取可用模型」，或直接输入；火山引擎通常填写 ep-... 接入点 ID。'),
       field('默认思考强度', reasoning, '不同厂商自动映射到 reasoning_effort / enable_thinking / thinking。'),
       field('默认最大输出 Token', maxTokens),
     );
+    grid.appendChild(modelList);
     const security = el('div', 'security-note');
     security.innerHTML = '<svg class="icon"><use href="#i-shield"></use></svg><span><strong>密钥只加密保存，不进入配置。</strong> 使用 Windows DPAPI（当前用户）写入 <code>secrets.bin</code>，保存后注入当前进程环境变量；界面只显示掩码。config.json、模板、日志都不会包含明文 Key。</span>';
     const actions = el('div', 'settings-actions');
@@ -219,7 +257,7 @@ export class SettingsView {
         candidate.agent.default_provider = providerSelect.value;
         candidate.agent.default_model = modelInput.value.trim();
         candidate.agent.default_reasoning = reasoning.value;
-        candidate.agent.max_output_tokens = Number(maxTokens.value) || 4096;
+        candidate.agent.max_output_tokens = clampInt(maxTokens.value, 1, 131072, 4096);
       }, '默认模型设置已保存');
     }));
     defaults.append(grid, actions);
@@ -232,7 +270,16 @@ export class SettingsView {
 
     const list = el('div', 'provider-list');
     for (const provider of providerData) {
-      list.appendChild(this.providerCard(provider));
+      list.appendChild(this.providerCard(provider, {
+        onUseModel: (model) => {
+          providerSelect.value = provider.id;
+          updateModelSuggestions(provider.id);
+          modelInput.value = model;
+          modelInput.focus();
+          modelInput.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          this.notify(`已填入默认模型：${provider.name} / ${model}。点击「保存默认模型设置」后生效。`, 'info');
+        },
+      }));
     }
     const listCard = card(
       'API 密钥',
@@ -244,7 +291,7 @@ export class SettingsView {
     return wrap;
   }
 
-  providerCard(provider) {
+  providerCard(provider, { onUseModel } = {}) {
     const node = el('div', `provider-card${provider.configured ? ' configured' : ''}`);
     const head = el('div', 'provider-head');
     const logo = el('div', 'provider-logo', provider.name.slice(0, 2).toUpperCase());
@@ -261,12 +308,16 @@ export class SettingsView {
     keyInput.autocomplete = 'new-password';
     const keyRow = el('div', 'key-input-row');
     keyRow.appendChild(keyInput);
+    let probeModel = '';
     const testButton = button('测试连通', 'btn small', async () => {
       testButton.disabled = true;
       testButton.textContent = '测试中…';
       try {
-        const result = await api.testProvider(provider.id);
-        this.notify(`${provider.name} 连通：${result.latency_ms} ms · ${result.reply || 'ok'}`, 'success');
+        const result = await api.testProvider(provider.id, {
+          model: probeModel,
+          apiKey: keyInput.value.trim(),
+        });
+        this.notify(`${provider.name} 连通：${result.latency_ms} ms · ${result.model || ''} · ${result.reply || 'ok'}`, 'success');
         status.className = 'provider-status ok';
         status.lastChild.textContent = '连通正常';
       } catch (error) {
@@ -287,7 +338,50 @@ export class SettingsView {
     body.appendChild(meta);
     body.appendChild(el('span', 'hint', `接口：${provider.base_url}/chat/completions · 模型建议：${(provider.models || []).slice(0, 3).join(' / ')}`));
 
+    const modelsRow = el('div', 'provider-models');
+    modelsRow.hidden = true;
+    body.appendChild(modelsRow);
+
     const actions = el('div', 'provider-actions');
+    const modelsButton = button('获取可用模型', 'btn small', async () => {
+      modelsButton.disabled = true;
+      modelsButton.textContent = '读取中…';
+      try {
+        const result = await api.listProviderModels(provider.id, keyInput.value.trim());
+        const names = result.models || [];
+        if (!names.length) throw new Error('没有读到模型名称');
+        const modelSelect = select(names.map((name) => [name, name]), probeModel || names[0]);
+        modelSelect.addEventListener('change', () => {
+          probeModel = modelSelect.value;
+          this.notify(`测试连通将使用：${probeModel}`, 'info');
+        });
+        const useButton = button('设为默认', 'btn small primary', () => {
+          onUseModel?.(modelSelect.value);
+        });
+        const note = el(
+          'span',
+          'hint',
+          result.fallback
+            ? (result.note || '该提供商未开放模型列表，已回退到内置建议。')
+            : `已连通 · ${result.count} 个模型 · ${result.latency_ms} ms`,
+        );
+        modelsRow.replaceChildren(modelSelect, useButton, note);
+        modelsRow.hidden = false;
+        probeModel = modelSelect.value;
+        status.className = 'provider-status ok';
+        status.lastChild.textContent = result.fallback ? '内置模型列表' : `可用模型 ${result.count}`;
+        this.notify(
+          result.fallback ? `${provider.name}：${result.note}` : `${provider.name} 可用模型 ${result.count} 个`,
+          result.fallback ? 'warning' : 'success',
+        );
+      } catch (error) {
+        modelsRow.hidden = true;
+        this.notify(`${provider.name} 获取模型失败：${error.message}`, 'error');
+      } finally {
+        modelsButton.disabled = false;
+        modelsButton.textContent = '获取可用模型';
+      }
+    });
     actions.appendChild(button('加密保存密钥', 'btn small primary', async () => {
       const value = keyInput.value.trim();
       if (!value) {
@@ -303,6 +397,7 @@ export class SettingsView {
         this.notify(error.message || '保存密钥失败', 'error');
       }
     }));
+    actions.appendChild(modelsButton);
     actions.appendChild(button('清除', 'btn small danger-text', async () => {
       const ok = await this.confirm('清除密钥', `确定清除 ${provider.name} 的本地加密密钥吗？环境变量中的密钥不会被修改。`);
       if (!ok) return;
@@ -426,20 +521,15 @@ export class SettingsView {
     const data = this.data.automation || {};
     const wrap = el('div');
 
-    const enabled = el('input'); enabled.type = 'checkbox'; enabled.checked = automation.enabled !== false;
-    const schedule = el('input'); schedule.type = 'checkbox'; schedule.checked = automation.schedule_enabled !== false;
-    const process = el('input'); process.type = 'checkbox'; process.checked = automation.process_enabled !== false;
-    const poll = input('number', automation.poll_seconds || 5);
-    const toggle = (inputEl, text) => {
-      const label = el('label', 'field-check');
-      label.append(inputEl, el('span', '', text));
-      return label;
-    };
+    const enabled = checkboxRow(automation.enabled !== false, '启用后台触发器');
+    const schedule = checkboxRow(automation.schedule_enabled !== false, '允许 schedule_trigger');
+    const process = checkboxRow(automation.process_enabled !== false, '允许 process_trigger / window_trigger');
+    const poll = numberInput(automation.poll_seconds || 5, { min: 1, max: 3600 });
     const grid = el('div', 'settings-grid');
     grid.append(
-      field('总开关', toggle(enabled, '启用后台触发器'), '关闭后不会自动启动任何流程。', true),
-      field('定时触发', toggle(schedule, '允许 schedule_trigger')),
-      field('进程 / 窗口触发', toggle(process, '允许 process_trigger / window_trigger')),
+      field('总开关', enabled.row, '关闭后不会自动启动任何流程。', true),
+      field('定时触发', schedule.row),
+      field('进程 / 窗口触发', process.row),
       field('轮询间隔（秒）', poll, '默认 5 秒；过低会增加进程枚举频率。'),
     );
     const actions = el('div', 'settings-actions');
@@ -447,10 +537,10 @@ export class SettingsView {
       await this.saveConfig((candidate) => {
         candidate.automation = {
           ...(candidate.automation || {}),
-          enabled: enabled.checked,
-          schedule_enabled: schedule.checked,
-          process_enabled: process.checked,
-          poll_seconds: Number(poll.value) || 5,
+          enabled: enabled.box.checked,
+          schedule_enabled: schedule.box.checked,
+          process_enabled: process.box.checked,
+          poll_seconds: clampInt(poll.value, 1, 3600, 5),
         };
       }, '自动化设置已保存');
     }));
@@ -572,18 +662,16 @@ export class SettingsView {
       stats.appendChild(item);
     }
 
-    const autoCleanup = el('input'); autoCleanup.type = 'checkbox'; autoCleanup.checked = Boolean(storageConfig.auto_cleanup);
-    const retention = input('number', storageConfig.retention_days);
-    const maxLog = input('number', storageConfig.max_log_mb);
-    const maxUpload = input('number', storageConfig.max_upload_mb);
+    const autoCleanup = checkboxRow(Boolean(storageConfig.auto_cleanup), '启动时与后台定时自动清理');
+    const retention = numberInput(storageConfig.retention_days, { min: 1, max: 365 });
+    const maxLog = numberInput(storageConfig.max_log_mb, { min: 1, max: 500 });
+    const maxUpload = numberInput(storageConfig.max_upload_mb, { min: 1, max: 200 });
     const cleanupOptions = el('div', 'settings-grid');
-    const autoLabel = el('label', 'field-check');
-    autoLabel.append(autoCleanup, el('span', '', '启动时与后台定时自动清理'));
     cleanupOptions.append(
-      field('自动清理', autoLabel, '', true),
-      field('保留天数', retention, '只清理 runs、轮转日志、tmp 和损坏配置备份。'),
-      field('crash.log 上限（MB）', maxLog),
-      field('单文件上传上限（MB）', maxUpload),
+      field('自动清理', autoCleanup.row, '', true),
+      field('保留天数', retention, '最小 1 天，最大 365 天；只清理 runs、轮转日志、tmp 和损坏配置备份。'),
+      field('crash.log 上限（MB）', maxLog, '范围 1–500 MB。'),
+      field('单文件上传上限（MB）', maxUpload, '范围 1–200 MB。'),
     );
 
     const cleanupResult = el('span', 'storage-note', '只清理日志 / 运行产物 / 临时文件；模板与节点永不自动删除。');
@@ -603,13 +691,19 @@ export class SettingsView {
       }
     }));
     cleanupActions.appendChild(button('保存存储策略', 'btn primary', async () => {
+      const retentionDays = clampInt(retention.value, 1, 365, 7);
+      const maxLogMb = clampInt(maxLog.value, 1, 500, 10);
+      const maxUploadMb = clampInt(maxUpload.value, 1, 200, 25);
+      retention.value = String(retentionDays);
+      maxLog.value = String(maxLogMb);
+      maxUpload.value = String(maxUploadMb);
       await this.saveConfig((candidate) => {
         candidate.storage = {
           ...(candidate.storage || {}),
-          auto_cleanup: autoCleanup.checked,
-          retention_days: Number(retention.value) || 7,
-          max_log_mb: Number(maxLog.value) || 10,
-          max_upload_mb: Number(maxUpload.value) || 25,
+          auto_cleanup: autoCleanup.box.checked,
+          retention_days: retentionDays,
+          max_log_mb: maxLogMb,
+          max_upload_mb: maxUploadMb,
         };
       }, '存储策略已保存');
     }));
@@ -644,15 +738,14 @@ export class SettingsView {
     const config = this.data.config;
     const meta = this.data.meta || this.store.state.meta || {};
     const currentPort = meta.port;
-    const port = input('number', config.server.port);
+    const port = numberInput(config.server.port, { min: 0, max: 65535 });
     const portMode = select([['fixed', '固定端口（冲突时报错）'], ['auto', '自动递增寻找']], config.server.port_mode);
-    const width = input('number', config.ui.width);
-    const height = input('number', config.ui.height);
-    const workers = input('number', config.executor.node_workers);
-    const timeout = input('number', config.executor.node_timeout);
+    const width = numberInput(config.ui.width, { min: 900, max: 3840 });
+    const height = numberInput(config.ui.height, { min: 600, max: 2160 });
+    const workers = numberInput(config.executor.node_workers, { min: 1, max: 16 });
+    const timeout = numberInput(config.executor.node_timeout, { min: 5, max: 3600 });
     const onError = select([['abort', '任一节点失败就中止'], ['continue', '失败节点跳过，其他分支继续']], config.executor.on_error);
-    const dev = el('input'); dev.type = 'checkbox'; dev.checked = Boolean(config.dev_mode);
-    const devLabel = el('label', 'field-check'); devLabel.append(dev, el('span', '', '开发模式（监听插件目录）'));
+    const dev = checkboxRow(Boolean(config.dev_mode), '开发模式（监听插件目录）');
     const theme = select([['dark', '深色控制台（推荐）'], ['light', '浅色（交易页风格）']], document.documentElement.dataset.theme || 'dark');
 
     const changedPort = Number(port.value) !== Number(currentPort) || portMode.value !== (meta.port_mode || 'fixed');
@@ -670,20 +763,20 @@ export class SettingsView {
       field('节点超时（秒）', timeout),
       field('失败策略', onError),
       field('主题', theme, '深色是默认工作台；浅色沿用同一套黄色 CTA。'),
-      field('开发模式', devLabel, '生产使用建议关闭。', true),
+      field('开发模式', dev.row, '生产使用建议关闭。', true),
     );
     const actions = el('div', 'settings-actions');
     actions.appendChild(button('保存运行设置', 'btn primary', async () => {
       if (!(await this.confirm('保存并重启后生效', '端口、端口模式、窗口尺寸与开发模式需要重启应用；其余设置立即生效。是否保存？'))) return;
       const result = await this.saveConfig((candidate) => {
-        candidate.server.port = Number(port.value) || 0;
+        candidate.server.port = clampInt(port.value, 0, 65535, 0);
         candidate.server.port_mode = portMode.value;
-        candidate.ui.width = Number(width.value) || 1280;
-        candidate.ui.height = Number(height.value) || 800;
-        candidate.executor.node_workers = Number(workers.value) || 2;
-        candidate.executor.node_timeout = Number(timeout.value) || 120;
+        candidate.ui.width = clampInt(width.value, 900, 3840, 1400);
+        candidate.ui.height = clampInt(height.value, 600, 2160, 800);
+        candidate.executor.node_workers = clampInt(workers.value, 1, 16, 2);
+        candidate.executor.node_timeout = clampInt(timeout.value, 5, 3600, 120);
         candidate.executor.on_error = onError.value;
-        candidate.dev_mode = dev.checked;
+        candidate.dev_mode = dev.box.checked;
       }, '运行设置已保存');
       if (result) {
         this.notify('端口等启动项已保存；关闭应用并重新运行 main.py 后生效', 'success');

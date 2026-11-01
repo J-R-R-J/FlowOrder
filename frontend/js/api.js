@@ -65,8 +65,16 @@ export const api = {
     request(`/api/providers/${encodeURIComponent(id)}/secret`, { method: 'POST', body: { api_key: apiKey } }),
   deleteProviderKey: (id) =>
     request(`/api/providers/${encodeURIComponent(id)}/secret`, { method: 'DELETE' }),
-  testProvider: (id, model = '') =>
-    request(`/api/providers/${encodeURIComponent(id)}/test`, { method: 'POST', body: { model } }),
+  testProvider: (id, { model = '', apiKey = '' } = {}) =>
+    request(`/api/providers/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: { model, api_key: apiKey },
+    }),
+  listProviderModels: (id, apiKey = '') =>
+    request(`/api/providers/${encodeURIComponent(id)}/models`, {
+      method: 'POST',
+      body: { api_key: apiKey },
+    }),
   files: (limit = 30) => request(`/api/files?limit=${limit}`),
   uploadFile: (filename, base64) =>
     request('/api/files/upload', { method: 'POST', body: { filename, data: base64 } }),

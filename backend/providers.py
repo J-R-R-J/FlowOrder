@@ -340,6 +340,7 @@ def chat(
     messages: list[dict[str, Any]],
     config: AppConfig,
     store: SecretStore,
+    api_key: str | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
     reasoning_effort: str = "auto",
@@ -350,7 +351,7 @@ def chat(
     model = (model or "").strip()
     if not model:
         raise ValueError("请填写模型名称")
-    api_key = resolve_api_key(provider, store)
+    api_key = (api_key or "").strip() or resolve_api_key(provider, store)
     if not api_key:
         envs = " / ".join(provider.env_names)
         raise ValueError(
@@ -442,6 +443,7 @@ def test_connection(
     model: str,
     config: AppConfig,
     store: SecretStore,
+    api_key: str | None = None,
     timeout: float = 30.0,
 ) -> dict[str, Any]:
     result = chat(
@@ -453,6 +455,7 @@ def test_connection(
         ],
         config=config,
         store=store,
+        api_key=api_key,
         temperature=0.0,
         max_tokens=16,
         reasoning_effort="auto",
@@ -465,4 +468,137 @@ def test_connection(
         "reply": result["text"][:200],
         "model": result["model"],
         "usage": result["usage"],
+    }
+
+
+def _extract_model_ids(data: Any) -> list[str]:
+    """兼容 OpenAI `/models` 与少数厂商的变体返回。"""
+    items: Any = []
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        for key in ("data", "models", "model_list"):
+            candidate = data.get(key)
+            if isinstance(candidate, list):
+                items = candidate
+                break
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if isinstance(item, str):
+            value = item
+        elif isinstance(item, dict):
+            value = item.get("id") or item.get("name") or item.get("model")
+        else:
+            value = None
+        if value is None:
+            continue
+        value = str(value).strip()
+        if value and value not in seen:
+            seen.add(value)
+            result.append(value)
+    return result
+
+
+def _get_error_message(raw: bytes, api_key: str) -> str:
+    text = raw.decode("utf-8", errors="replace").strip()
+    message = ""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or error.get("code") or "")
+        elif error:
+            message = str(error)
+        message = message or str(data.get("message") or data.get("detail") or "")
+    message = message or text[:500]
+    if api_key:
+        message = message.replace(api_key, "***")
+    return message
+
+
+def list_models(
+    *,
+    provider_id: str,
+    config: AppConfig,
+    store: SecretStore,
+    api_key: str | None = None,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    """读取提供商可用模型；部分厂商不开放列表接口时回退到内置建议。"""
+    provider = get_provider(provider_id)
+    key = (api_key or "").strip() or resolve_api_key(provider, store)
+    if not key:
+        envs = " / ".join(provider.env_names)
+        raise ValueError(
+            f"{provider.name} 尚未配置 API Key。请粘贴 Key 后测试，或先加密保存；"
+            f"也可以设置环境变量 {envs}。"
+        )
+
+    url = _endpoint(provider, "/models")
+    request = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Accept": "application/json",
+            "User-Agent": "FlowOrder/0.2 (+local)",
+        },
+    )
+    opener = build_opener(config.network, store)
+    started = time.perf_counter()
+    try:
+        with opener.open(request, timeout=float(timeout)) as response:
+            raw = response.read(8 * 1024 * 1024)
+            status = int(response.status)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(4 * 1024 * 1024)
+        status = int(exc.code)
+        message = _get_error_message(raw, key)
+        if status in (404, 405):
+            return {
+                "ok": True,
+                "provider": provider.id,
+                "models": list(provider.models),
+                "count": len(provider.models),
+                "fallback": True,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "note": "该提供商未开放 /models 列表接口，已回退到内置模型建议；请按控制台实际模型名填写。",
+            }
+        raise ProviderHTTPError(status, message or f"HTTP {status}") from exc
+    except urllib.error.URLError as exc:
+        raise ProviderNetworkError(describe_error(exc).replace(key, "***")) from exc
+    except TimeoutError as exc:
+        raise ProviderNetworkError("读取模型列表超时") from exc
+
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        raise ProviderProtocolError(
+            f"模型列表响应不是 JSON：{raw.decode('utf-8', errors='replace')[:300]}"
+        ) from exc
+    models = _extract_model_ids(data)
+    if not models:
+        return {
+            "ok": True,
+            "provider": provider.id,
+            "models": list(provider.models),
+            "count": len(provider.models),
+            "fallback": True,
+            "latency_ms": elapsed_ms,
+            "note": "接口返回了空模型列表，已回退到内置模型建议。",
+        }
+    return {
+        "ok": True,
+        "provider": provider.id,
+        "models": models,
+        "count": len(models),
+        "fallback": False,
+        "latency_ms": elapsed_ms,
+        "status": status,
+        "note": "",
     }

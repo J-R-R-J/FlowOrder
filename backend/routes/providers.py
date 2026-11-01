@@ -10,6 +10,7 @@ from ..providers import (
     PROVIDERS,
     ProviderError,
     get_provider,
+    list_models,
     secret_name,
     test_connection,
 )
@@ -26,6 +27,13 @@ class TestRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     model: str = ""
+    api_key: str = Field(default="", max_length=8192)
+
+
+class ModelsRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    api_key: str = Field(default="", max_length=8192)
 
 
 def build_router(ctx: AppContext) -> APIRouter:
@@ -92,8 +100,26 @@ def build_router(ctx: AppContext) -> APIRouter:
                 model=model,
                 config=ctx.config,
                 store=store,
+                api_key=(payload.api_key or "").strip() or None,
             )
             return {"ok": True, "provider": provider.id, **result}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (ProviderError, SecretError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @router.post("/api/providers/{provider_id}/models")
+    def provider_models(provider_id: str, payload: ModelsRequest = Body(default=ModelsRequest())) -> dict:
+        store = _store()
+        try:
+            provider = get_provider(provider_id)
+            result = list_models(
+                provider_id=provider.id,
+                config=ctx.config,
+                store=store,
+                api_key=(payload.api_key or "").strip() or None,
+            )
+            return {"ok": True, "provider": provider.id, "name": provider.name, **result}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (ProviderError, SecretError) as exc:

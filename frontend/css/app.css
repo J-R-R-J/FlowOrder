@@ -597,6 +597,8 @@ a { color: var(--accent); }
   transition: border-color .14s ease, box-shadow .14s ease, opacity .14s ease;
 }
 .node:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+/* 端口标签是节点子元素；悬停/选中时抬高节点，避免被右侧相邻节点盖住。 */
+.node:hover, .node.selected { z-index: 5; }
 .node.dragging { cursor: grabbing; z-index: 8; box-shadow: var(--shadow-lg); }
 .node.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-md); }
 .node-accent { position: absolute; left: 10px; right: 10px; top: 0; height: 2px; border-radius: 0 0 2px 2px; background: var(--cat, var(--text-3)); opacity: .85; }
@@ -874,6 +876,10 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .provider-body { padding: 0 13px 12px; border-top: 1px solid var(--border-soft); }
 .provider-body .settings-grid { margin-top: 10px; }
 .provider-actions { display: flex; align-items: center; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+.provider-models { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-top: 9px; padding: 8px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--bg-deep); }
+.provider-models[hidden] { display: none; }
+.provider-models select { width: 100%; min-width: 0; min-height: 28px; height: 28px; padding: 2px 22px 2px 7px; font-family: var(--mono); font-size: 10.5px; background-position: calc(100% - 11px) 11px, calc(100% - 6px) 11px; }
+.provider-models .hint { grid-column: 1 / -1; }
 .provider-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .provider-tag { padding: 1px 5px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-3); font-size: 9px; }
 .provider-tag.env { font-family: var(--mono); color: var(--text-4); }
