@@ -23,16 +23,28 @@ function pathOf(value) {
   return "";
 }
 
-/** 从节点输出里找出 uploads/outputs 下的图片路径。 */
-export function collectImagePaths(value, limit = 8) {
+function base64Of(value) {
+  if (!value || typeof value !== "object") return "";
+  const mime = String(value.mime || value.type || "");
+  if (!mime.startsWith("image/") || mime === "image/svg+xml") return "";
+  const data = value.base64 || value.data || "";
+  return typeof data === "string" && data.length > 16 ? data : "";
+}
+
+/** 从节点输出里找出图片：uploads/outputs 路径，或带 base64 的图片对象。 */
+export function collectImagePreviews(value, limit = 8) {
   const found = [];
   const seen = new Set();
+  const push = (src, caption, key) => {
+    if (found.length >= limit || seen.has(key)) return;
+    seen.add(key);
+    found.push({ src, caption });
+  };
   const visit = (item, depth = 0) => {
-    if (found.length >= limit || depth > 4) return;
+    if (found.length >= limit || depth > 5) return;
     if (typeof item === "string") {
-      if (isImagePath(item) && isPreviewablePath(item) && !seen.has(item)) {
-        seen.add(item);
-        found.push(item);
+      if (isImagePath(item) && isPreviewablePath(item)) {
+        push(imagePreviewUrl(item), item.split("/").pop() || item, item);
       }
       return;
     }
@@ -41,10 +53,17 @@ export function collectImagePaths(value, limit = 8) {
       return;
     }
     if (!item || typeof item !== "object") return;
+
     const direct = pathOf(item);
-    if (direct && isPreviewablePath(direct) && !seen.has(direct)) {
-      seen.add(direct);
-      found.push(direct);
+    if (direct && isPreviewablePath(direct)) {
+      push(imagePreviewUrl(direct), String(item.name || direct.split("/").pop() || direct), direct);
+    } else {
+      const b64 = typeof item.base64 === "string" ? item.base64 : base64Of(item);
+      const mime = String(item.mime || item.type || item.meta?.mime || item.file?.mime || "");
+      if (b64.length > 16 && mime.startsWith("image/") && mime !== "image/svg+xml") {
+        const name = String(item.name || item.meta?.name || item.file?.name || direct || "图片");
+        push(`data:${mime};base64,${b64}`, name, `${name}:${b64.length}`);
+      }
     }
     for (const child of Object.values(item)) visit(child, depth + 1);
   };
@@ -52,19 +71,26 @@ export function collectImagePaths(value, limit = 8) {
   return found;
 }
 
-export function imageThumb(path, caption = "", { tiny = false } = {}) {
+/** 兼容旧调用：只要路径列表。 */
+export function collectImagePaths(value, limit = 8) {
+  return collectImagePreviews(value, limit)
+    .filter((item) => item.src.startsWith("/api/files/preview"))
+    .map((item) => decodeURIComponent(item.src.split("path=")[1] || ""));
+}
+
+export function imageThumbSrc(src, caption = "", { tiny = false } = {}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `image-thumb${tiny ? " tiny" : ""}`;
-  button.title = `${caption || path}（点击放大）`;
+  button.title = `${caption || "图片"}（点击放大）`;
   const img = document.createElement("img");
   img.loading = "lazy";
-  img.alt = caption || path;
+  img.alt = caption || "图片";
   img.draggable = false;
-  img.src = imagePreviewUrl(path);
+  img.src = src;
   const meta = document.createElement("span");
   meta.className = "image-thumb-caption";
-  meta.textContent = caption || path;
+  meta.textContent = caption || "图片";
   img.addEventListener("error", () => {
     button.classList.add("broken");
     meta.textContent = "无法预览";
@@ -72,9 +98,13 @@ export function imageThumb(path, caption = "", { tiny = false } = {}) {
   button.append(img, meta);
   button.addEventListener("click", (event) => {
     event.stopPropagation();
-    openImageLightbox(imagePreviewUrl(path), caption || path);
+    openImageLightbox(src, caption || "图片");
   });
   return button;
+}
+
+export function imageThumb(path, caption = "", { tiny = false } = {}) {
+  return imageThumbSrc(imagePreviewUrl(path), caption || path, { tiny });
 }
 
 let active = null;

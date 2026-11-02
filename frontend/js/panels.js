@@ -1,7 +1,7 @@
 /* 面板：节点库、模板库、属性检查器、运行历史、日志、设置与弹窗。 */
 
 import { api } from './api.js';
-import { collectImagePaths, imageThumb, isImagePath, isPreviewablePath } from './image.js';
+import { collectImagePreviews, imageThumb, imageThumbSrc, isImagePath, isPreviewablePath } from './image.js';
 import {
   CATEGORIES,
   FUNNEL_LIMIT,
@@ -713,6 +713,14 @@ export class Panels {
       );
       form.appendChild(outputRow);
     }
+    if (node.type === 'file_upload' || node.type === 'file_output') {
+      const images = collectImagePreviews(this.store.activeRun()?.nodeOutputs?.[node.id]);
+      if (images.length) {
+        const gallery = el('div', 'image-gallery');
+        for (const image of images) gallery.appendChild(imageThumbSrc(image.src, image.caption));
+        form.appendChild(gallery);
+      }
+    }
     paramsSection.appendChild(form);
     fragment.appendChild(paramsSection);
 
@@ -1136,11 +1144,11 @@ export class Panels {
       const pre = el('pre', 'output-box');
       pre.textContent = JSON.stringify(output, null, 2)?.slice(0, 6000) || 'null';
       container.appendChild(pre);
-      const images = collectImagePaths(output);
+      const images = collectImagePreviews(output);
       if (images.length) {
         const gallery = el('div', 'image-gallery');
-        for (const path of images) {
-          gallery.appendChild(imageThumb(path, path.split('/').pop() || path));
+        for (const image of images) {
+          gallery.appendChild(imageThumbSrc(image.src, image.caption));
         }
         container.appendChild(gallery);
       }
