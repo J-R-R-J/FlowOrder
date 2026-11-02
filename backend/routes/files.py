@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import mimetypes
+
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -41,5 +43,17 @@ def build_router(ctx: AppContext) -> APIRouter:
         except FileError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return FileResponse(target, filename=target.name)
+
+    @router.get("/api/files/preview")
+    def preview(path: str = Query(..., min_length=1)) -> FileResponse:
+        """浏览器内联预览图片；download 端点仍保留下载文件名。"""
+        try:
+            target = download_target(ctx.paths, path)
+        except FileError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        media_type = mimetypes.guess_type(target.name)[0] or ""
+        if not media_type.startswith("image/") or media_type == "image/svg+xml":
+            raise HTTPException(status_code=400, detail="只能预览位图图片")
+        return FileResponse(target, media_type=media_type)
 
     return router

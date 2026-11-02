@@ -1,6 +1,7 @@
 /* 设置页：模型密钥、网络代理、自动化、存储、端口与外观。 */
 
 import { api } from './api.js';
+import { imageThumb } from './image.js';
 import { formatBytes, formatDateTime } from './model.js';
 
 function el(tag, className, text) {
@@ -719,8 +720,11 @@ export class SettingsView {
       filesList.appendChild(el('div', 'empty-state', 'uploads / outputs 目录里还没有文件。模型、文件上传和文件输出节点产生的文件会出现在这里。'));
     } else {
       for (const file of files) {
-        const row = el('div', 'node-state-row');
-        row.appendChild(el('span', 'mono', `${file.folder}/${file.name}`));
+        const row = el('div', 'node-state-row file-row');
+        if (String(file.mime || '').startsWith('image/')) {
+          row.appendChild(imageThumb(file.path, file.name, { tiny: true }));
+        }
+        row.appendChild(el('span', 'mono file-row-name', `${file.folder}/${file.name}`));
         row.appendChild(el('span', 'mono', formatBytes(file.size)));
         row.appendChild(button('下载', 'link-btn', () => window.open(`/api/files/download?path=${encodeURIComponent(file.path)}`, '_blank', 'noopener')));
         filesList.appendChild(row);

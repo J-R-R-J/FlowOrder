@@ -1,6 +1,7 @@
 /* 面板：节点库、模板库、属性检查器、运行历史、日志、设置与弹窗。 */
 
 import { api } from './api.js';
+import { collectImagePaths, imageThumb, isImagePath, isPreviewablePath } from './image.js';
 import {
   CATEGORIES,
   FUNNEL_LIMIT,
@@ -107,6 +108,8 @@ export class Panels {
     this.paletteSearch = document.getElementById('palette-search');
     this.paletteCount = document.getElementById('palette-count');
     this.templateList = document.getElementById('template-list');
+    this.templateSearch = document.getElementById('template-tab-search');
+    this.templateSearchTerm = '';
     this.inspector = document.getElementById('inspector');
     this.runPanel = document.getElementById('run-panel');
     this.logList = document.getElementById('log-list');
@@ -123,8 +126,9 @@ export class Panels {
     this.modalRoot = document.getElementById('modal-root');
     this.toastContainer = document.getElementById('toast-container');
     this.jumpRoot = document.getElementById('palette-jumps');
-    // v2：旧版本可能把全部分类折叠后持久化，导致节点库看起来只剩分类标题。
-    this.collapsedCategories = new Set(this.readJson('floworder.palette.collapsed.v2', []));
+    // v3：初始全部展开；允许用户主动收起全部分类，不再自动展开。
+    this.collapsedCategories = new Set(this.readJson('floworder.palette.collapsed.v3', []));
+    this.visibleCategories = [];
     this.panelState = { left: false, right: false, ...this.readJson('floworder.panels', {}) };
     this.bind();
     this.subscribe();
@@ -185,6 +189,10 @@ export class Panels {
       this.searchTerm = this.paletteSearch.value.trim().toLowerCase();
       this.renderPalette();
     });
+    this.templateSearch?.addEventListener('input', () => {
+      this.templateSearchTerm = this.templateSearch.value.trim().toLowerCase();
+      this.renderTemplates();
+    });
 
     document.querySelectorAll('[data-left-tab]').forEach((tab) => {
       tab.addEventListener('click', () => this.store.setLeftTab(tab.dataset.leftTab));
@@ -232,9 +240,10 @@ export class Panels {
       this.options.onReloadPlugins?.();
     });
     document.getElementById('btn-expand-palette')?.addEventListener('click', () => {
-      this.collapsedCategories.clear();
-      this.writeJson('floworder.palette.collapsed.v2', []);
-      this.renderPalette();
+      this.setAllCategories(false);
+    });
+    document.getElementById('btn-collapse-palette')?.addEventListener('click', () => {
+      this.setAllCategories(true);
     });
 
     this.inspector.addEventListener('click', (event) => {
@@ -322,6 +331,19 @@ export class Panels {
     }
   }
 
+  setAllCategories(collapsed) {
+    if (this.searchTerm) {
+      this.searchTerm = '';
+      if (this.paletteSearch) this.paletteSearch.value = '';
+    }
+    const categories = CATEGORIES.filter((category) =>
+      (this.store.state.manifests || []).some((manifest) => (manifest.category || '其他') === category),
+    );
+    this.collapsedCategories = collapsed ? new Set(categories) : new Set();
+    this.writeJson('floworder.palette.collapsed.v3', [...this.collapsedCategories]);
+    this.renderPalette();
+  }
+
   jumpToCategory(category) {
     this.store.setLeftTab('nodes');
     if (this.panelState.left) {
@@ -332,7 +354,7 @@ export class Panels {
       if (this.paletteSearch) this.paletteSearch.value = '';
     }
     this.collapsedCategories.delete(category);
-    this.writeJson('floworder.palette.collapsed.v2', [...this.collapsedCategories]);
+    this.writeJson('floworder.palette.collapsed.v3', [...this.collapsedCategories]);
     this.renderPalette();
     requestAnimationFrame(() => {
       const card = this.palette?.querySelector(`[data-palette-category="${CSS.escape(category)}"]`);
@@ -351,7 +373,7 @@ export class Panels {
   toggleCategory(category) {
     if (this.collapsedCategories.has(category)) this.collapsedCategories.delete(category);
     else this.collapsedCategories.add(category);
-    this.writeJson('floworder.palette.collapsed.v2', [...this.collapsedCategories]);
+    this.writeJson('floworder.palette.collapsed.v3', [...this.collapsedCategories]);
     this.renderPalette();
   }
 
@@ -406,13 +428,10 @@ export class Panels {
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category).push(manifest);
     }
-    // 全部分类都被折叠时，节点库会只剩下标题，看起来像“节点卡片消失了”。
-    // 保留单个分类折叠，但不允许进入“一个卡片都看不到”的状态。
-    if (!term && groups.size && [...groups.keys()].every((category) => this.collapsedCategories.has(category))) {
-      this.collapsedCategories.clear();
-      this.writeJson('floworder.palette.collapsed.v2', []);
-    }
     const order = [...CATEGORIES.filter((category) => category !== '其他'), '其他'];
+    const allCategories = order.filter((category) =>
+      manifests.some((manifest) => (manifest.category || '其他') === category),
+    );
     const fragment = document.createDocumentFragment();
     for (const category of order) {
       const items = groups.get(category);
@@ -467,7 +486,34 @@ export class Panels {
       fragment.appendChild(el('div', 'palette-empty', '没有匹配的节点'));
     }
     this.palette.replaceChildren(fragment);
+    this.visibleCategories = allCategories;
+    this.renderJumpChips(allCategories);
     if (this.paletteCount) this.paletteCount.textContent = String(manifests.length);
+  }
+
+  renderJumpChips(categories) {
+    if (!this.jumpRoot) return;
+    const labels = {
+      'AI 模型': 'AI',
+      逻辑: '逻辑',
+      数据: '数据',
+      知识: '知识',
+      触发: '触发',
+      文件: '文件',
+      基础: '基础',
+      网络: '网络',
+      工具: '工具',
+      其他: '其他',
+    };
+    this.jumpRoot.replaceChildren(
+      ...categories.map((category) => {
+        const chip = el('button', 'jump-chip', labels[category] || category);
+        chip.type = 'button';
+        chip.dataset.jumpCategory = category;
+        chip.title = `展开并跳转到「${category}」`;
+        return chip;
+      }),
+    );
   }
 
   // ------------------------------------------------------------------
@@ -480,8 +526,21 @@ export class Panels {
       this.templateList.replaceChildren(el('div', 'palette-empty', '还没有模板'));
       return;
     }
+    const term = this.templateSearchTerm;
+    const visible = term
+      ? templates.filter((item) =>
+          [item.name, item.id, item.description, item.source === 'user' ? '用户 我的' : '内置', ...(item.tags || [])]
+            .join(' ')
+            .toLowerCase()
+            .includes(term),
+        )
+      : templates;
+    if (!visible.length) {
+      this.templateList.replaceChildren(el('div', 'palette-empty', '没有匹配的模板'));
+      return;
+    }
     const fragment = document.createDocumentFragment();
-    for (const item of templates) {
+    for (const item of visible) {
       const card = el('div', 'template-card');
       card.dataset.templateId = item.id;
       if (template.id === item.id) card.classList.add('active');
@@ -908,6 +967,12 @@ export class Panels {
       }
     });
     wrap.append(inputFile, choose, note);
+    const path = String(node.params?.path || '');
+    if (isImagePath(path) && isPreviewablePath(path)) {
+      const preview = el('div', 'image-preview-box');
+      preview.appendChild(imageThumb(path, path.split('/').pop() || path));
+      wrap.appendChild(preview);
+    }
     return wrap;
   }
 
@@ -1071,6 +1136,14 @@ export class Panels {
       const pre = el('pre', 'output-box');
       pre.textContent = JSON.stringify(output, null, 2)?.slice(0, 6000) || 'null';
       container.appendChild(pre);
+      const images = collectImagePaths(output);
+      if (images.length) {
+        const gallery = el('div', 'image-gallery');
+        for (const path of images) {
+          gallery.appendChild(imageThumb(path, path.split('/').pop() || path));
+        }
+        container.appendChild(gallery);
+      }
     } else {
       container.appendChild(el('div', 'empty-note', '节点完成后在这里显示输出。'));
     }
