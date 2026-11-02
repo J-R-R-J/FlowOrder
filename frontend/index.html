@@ -327,6 +327,12 @@
       box.id = 'flow-fatal';
       box.style.cssText = 'position:fixed;inset:16px;z-index:999;margin:0;padding:16px;overflow:auto;border:1px solid #f6465d;border-radius:8px;background:#181a20;color:#ff8a9a;font:12px/1.6 Consolas,monospace;white-space:pre-wrap';
       box.textContent = '前端启动失败\n\n' + String(message) + '\n\n请按 F12 查看完整控制台。';
+      const reload = document.createElement('button');
+      reload.type = 'button';
+      reload.textContent = '重新加载页面';
+      reload.style.cssText = 'margin-top:12px;padding:6px 12px;border:1px solid #f6465d;border-radius:6px;background:#2a1a20;color:#ffb3c0;font:12px/1.5 sans-serif;cursor:pointer';
+      reload.addEventListener('click', () => location.reload());
+      box.appendChild(reload);
       document.body.appendChild(box);
     };
     window.addEventListener('error', (event) => {
