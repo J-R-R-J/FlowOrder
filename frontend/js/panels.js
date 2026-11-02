@@ -714,11 +714,15 @@ export class Panels {
       form.appendChild(outputRow);
     }
     if (node.type === 'file_upload' || node.type === 'file_output') {
-      const images = collectImagePreviews(this.store.activeRun()?.nodeOutputs?.[node.id]);
-      if (images.length) {
-        const gallery = el('div', 'image-gallery');
-        for (const image of images) gallery.appendChild(imageThumbSrc(image.src, image.caption));
-        form.appendChild(gallery);
+      try {
+        const images = collectImagePreviews(this.store.activeRun()?.nodeOutputs?.[node.id]);
+        if (images.length) {
+          const gallery = el('div', 'image-gallery');
+          for (const image of images) gallery.appendChild(imageThumbSrc(image.src, image.caption));
+          form.appendChild(gallery);
+        }
+      } catch (error) {
+        console.warn('图片预览失败', error);
       }
     }
     paramsSection.appendChild(form);
@@ -1144,13 +1148,17 @@ export class Panels {
       const pre = el('pre', 'output-box');
       pre.textContent = JSON.stringify(output, null, 2)?.slice(0, 6000) || 'null';
       container.appendChild(pre);
-      const images = collectImagePreviews(output);
-      if (images.length) {
-        const gallery = el('div', 'image-gallery');
-        for (const image of images) {
-          gallery.appendChild(imageThumbSrc(image.src, image.caption));
+      try {
+        const images = collectImagePreviews(output);
+        if (images.length) {
+          const gallery = el('div', 'image-gallery');
+          for (const image of images) {
+            gallery.appendChild(imageThumbSrc(image.src, image.caption));
+          }
+          container.appendChild(gallery);
         }
-        container.appendChild(gallery);
+      } catch (error) {
+        console.warn('图片预览失败', error);
       }
     } else {
       container.appendChild(el('div', 'empty-note', '节点完成后在这里显示输出。'));

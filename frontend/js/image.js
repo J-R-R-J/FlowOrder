@@ -28,7 +28,10 @@ function base64Of(value) {
   const mime = String(value.mime || value.type || "");
   if (!mime.startsWith("image/") || mime === "image/svg+xml") return "";
   const data = value.base64 || value.data || "";
-  return typeof data === "string" && data.length > 16 ? data : "";
+  if (typeof data !== "string" || data.length <= 16) return "";
+  // 执行器会把超长字符串截断到 8000 字；截断后的 base64 无法组成图片。
+  if (data.includes("已截断") || data.includes("…")) return "";
+  return data;
 }
 
 /** 从节点输出里找出图片：uploads/outputs 路径，或带 base64 的图片对象。 */
@@ -58,9 +61,10 @@ export function collectImagePreviews(value, limit = 8) {
     if (direct && isPreviewablePath(direct)) {
       push(imagePreviewUrl(direct), String(item.name || direct.split("/").pop() || direct), direct);
     } else {
-      const b64 = typeof item.base64 === "string" ? item.base64 : base64Of(item);
+      let b64 = typeof item.base64 === "string" ? item.base64 : base64Of(item);
+      if (b64.includes("已截断") || b64.includes("…")) b64 = "";
       const mime = String(item.mime || item.type || item.meta?.mime || item.file?.mime || "");
-      if (b64.length > 16 && mime.startsWith("image/") && mime !== "image/svg+xml") {
+      if (b64.length > 16 && b64.length <= 4_000_000 && mime.startsWith("image/") && mime !== "image/svg+xml") {
         const name = String(item.name || item.meta?.name || item.file?.name || direct || "图片");
         push(`data:${mime};base64,${b64}`, name, `${name}:${b64.length}`);
       }

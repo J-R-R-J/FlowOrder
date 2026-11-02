@@ -330,6 +330,10 @@
       document.body.appendChild(box);
     };
     window.addEventListener('error', (event) => {
+      // 图片/字体等资源加载失败不应触发“前端启动失败”整页遮罩；
+      // 缩略图自身会显示“无法预览”。只让真正的脚本错误进入致命层。
+      const tag = event.target?.tagName;
+      if (['IMG', 'LINK', 'VIDEO', 'AUDIO', 'SOURCE', 'TRACK'].includes(tag)) return;
       const message = event.error?.stack || event.message || '资源加载失败';
       if (!document.getElementById('flow-fatal')) window.showFlowFatal(message);
     }, true);
