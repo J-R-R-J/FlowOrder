@@ -751,7 +751,7 @@ export class SettingsView {
     const timeout = numberInput(config.executor.node_timeout, { min: 5, max: 3600 });
     const onError = select([['abort', '任一节点失败就中止'], ['continue', '失败节点跳过，其他分支继续']], config.executor.on_error);
     const dev = checkboxRow(Boolean(config.dev_mode), '开发模式（监听插件目录）');
-    const theme = select([['dark', '深色控制台（推荐）'], ['light', '浅色（交易页风格）']], document.documentElement.dataset.theme || 'dark');
+    const theme = select([['dark', '深色工作台（推荐）'], ['light', '浅色纸面']], document.documentElement.dataset.theme || 'dark');
 
     const changedPort = Number(port.value) !== Number(currentPort) || portMode.value !== (meta.port_mode || 'fixed');
     const banner = changedPort
@@ -767,7 +767,7 @@ export class SettingsView {
       field('节点并发数', workers, '单次运行最多同时执行几个节点。'),
       field('节点超时（秒）', timeout),
       field('失败策略', onError),
-      field('主题', theme, '深色是默认工作台；浅色沿用同一套黄色 CTA。'),
+      field('主题', theme, '深色是默认工作台；浅色使用同一套纸白与发丝线。'),
       field('开发模式', dev.row, '生产使用建议关闭。', true),
     );
     const actions = el('div', 'settings-actions');

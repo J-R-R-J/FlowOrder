@@ -117,9 +117,8 @@ export class Canvas {
     element.style.left = `${node.x}px`;
     element.style.top = `${node.y}px`;
     element.style.height = `${height}px`;
-    element.style.setProperty('--cat', catColor(manifest.category));
 
-    element.appendChild(makeElement('div', 'node-accent')).style.background = catColor(manifest.category);
+    element.appendChild(makeElement('div', 'node-accent'));
 
     const head = makeElement('div', 'node-head');
     const icon = makeElement('div', 'node-icon', manifest.icon || '◆');
@@ -712,11 +711,12 @@ export class Canvas {
     const ctx = this.minimapCanvas.getContext('2d');
     const width = this.minimapCanvas.width;
     const height = this.minimapCanvas.height;
+    const light = document.documentElement.dataset.theme === 'light';
     ctx.clearRect(0, 0, width, height);
     const nodes = this.store.state.nodes;
     if (!nodes.length) {
-      ctx.fillStyle = 'rgba(148,163,184,.35)';
-      ctx.font = '10px Segoe UI, sans-serif';
+      ctx.fillStyle = light ? 'rgba(8,8,10,.35)' : 'rgba(252,253,255,.32)';
+      ctx.font = '10px "Cascadia Code", Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.fillText('暂无节点', width / 2, height / 2);
       return;
@@ -744,7 +744,7 @@ export class Canvas {
       const w = Math.max(3, NODE_W * scale);
       const h = Math.max(2, nodeHeight(this.store.manifestFor(node.type), node) * scale);
       const manifest = this.store.manifestFor(node.type);
-      ctx.fillStyle = catColor(manifest.category);
+      ctx.fillStyle = catColor(manifest.category, light);
       ctx.globalAlpha = 0.75;
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(x, y, w, h, 2);
@@ -753,7 +753,7 @@ export class Canvas {
       const status = run?.nodeStates?.[node.id];
       if (status === 'running' || status === 'success' || status === 'failed') {
         ctx.globalAlpha = 1;
-        ctx.strokeStyle = status === 'success' ? '#059669' : status === 'failed' ? '#dc2626' : '#2563eb';
+        ctx.strokeStyle = status === 'success' ? '#11ff99' : status === 'failed' ? '#ff2047' : '#3b9eff';
         ctx.lineWidth = 1.4;
         ctx.stroke();
       }
@@ -765,7 +765,7 @@ export class Canvas {
     const viewY = -y / zoom;
     const viewW = rect.width / zoom;
     const viewH = rect.height / zoom;
-    ctx.strokeStyle = 'rgba(79,70,229,.85)';
+    ctx.strokeStyle = light ? 'rgba(8,8,10,.55)' : 'rgba(255,255,255,.55)';
     ctx.lineWidth = 1.2;
     ctx.strokeRect(
       offsetX + (viewX - minX) * scale,
@@ -773,7 +773,7 @@ export class Canvas {
       viewW * scale,
       viewH * scale,
     );
-    ctx.fillStyle = 'rgba(79,70,229,.08)';
+    ctx.fillStyle = light ? 'rgba(8,8,10,.05)' : 'rgba(255,255,255,.05)';
     ctx.fillRect(
       offsetX + (viewX - minX) * scale,
       offsetY + (viewY - minY) * scale,

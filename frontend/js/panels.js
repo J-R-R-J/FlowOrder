@@ -5,7 +5,6 @@ import { collectImagePreviews, imageThumb, imageThumbSrc, isImagePath, isPreview
 import {
   CATEGORIES,
   FUNNEL_LIMIT,
-  catColor,
   categoryClass,
   formatDateTime,
   formatDuration,
@@ -440,7 +439,6 @@ export class Panels {
       const collapsed = !term && this.collapsedCategories.has(category);
       const card = el('section', `palette-card ${categoryClass(category)}${collapsed ? ' collapsed' : ''}`);
       card.dataset.paletteCategory = category;
-      card.style.setProperty('--cat', catColor(category));
       const head = el('button', 'palette-card-head');
       head.type = 'button';
       head.title = `${category}：点击${collapsed ? '展开' : '折叠'}`;

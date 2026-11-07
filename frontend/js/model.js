@@ -12,28 +12,35 @@ export function categoryClass(category) {
   return `cat-${safe}`;
 }
 
-export function catColor(category) {
-  return {
-    'AI 模型': '#fcd535',
-    基础: '#929aa5',
-    网络: '#3b82f6',
-    逻辑: '#f0b90b',
-    文件: '#2dbdb6',
-    触发: '#f6465d',
-    数据: '#a78bfa',
-    知识: '#d946ef',
-    工具: '#0ecb81',
-    其他: '#707a8a',
-  }[category] || '#707a8a';
-}
+const CAT_COLORS = {
+  'AI 模型': '#fcfdff',
+  基础: '#9aa3ad',
+  网络: '#3b9eff',
+  逻辑: '#ffc53d',
+  文件: '#22d3ee',
+  触发: '#ff801f',
+  数据: '#a78bfa',
+  知识: '#d946ef',
+  工具: '#11ff99',
+  其他: '#888e90',
+};
 
-export function catSoft(category) {
-  const color = catColor(category);
-  const value = color.replace('#', '');
-  const r = parseInt(value.slice(0, 2), 16);
-  const g = parseInt(value.slice(2, 4), 16);
-  const b = parseInt(value.slice(4, 6), 16);
-  return `rgba(${r},${g},${b},.13)`;
+const CAT_COLORS_LIGHT = {
+  'AI 模型': '#5b6478',
+  基础: '#6b7280',
+  网络: '#1d6fd6',
+  逻辑: '#a16207',
+  文件: '#0e7490',
+  触发: '#c2410c',
+  数据: '#7c3aed',
+  知识: '#a21caf',
+  工具: '#047857',
+  其他: '#6b7280',
+};
+
+export function catColor(category, light = false) {
+  const palette = light ? CAT_COLORS_LIGHT : CAT_COLORS;
+  return palette[category] || palette['其他'];
 }
 
 export function uid(prefix = 'n') {

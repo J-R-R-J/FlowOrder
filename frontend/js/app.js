@@ -646,6 +646,8 @@ function applyTheme(theme) {
   const icon = document.querySelector('#btn-theme use');
   if (icon) icon.setAttribute('href', theme === 'dark' ? '#i-sun' : '#i-moon');
   localStorage.setItem('floworder.theme', theme === 'dark' ? 'dark' : 'light');
+  // 小地图用 canvas 绘制，不随 CSS 变量自动重绘。
+  canvas?.drawMinimap();
 }
 
 function toggleTheme() {
