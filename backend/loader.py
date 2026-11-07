@@ -282,6 +282,8 @@ class PluginLoader:
                 cls.category = str(manifest["category"])
             if manifest.get("icon"):
                 cls.icon = str(manifest["icon"])
+            if manifest.get("guide"):
+                cls.guide = str(manifest["guide"])
             if isinstance(manifest.get("params_schema"), dict):
                 cls.params_schema = manifest["params_schema"]
             if "input_ports" in manifest:

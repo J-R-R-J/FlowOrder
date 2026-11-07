@@ -1825,6 +1825,124 @@ export class Panels {
     });
   }
 
+  showNodeGuide(manifest) {
+    const body = el('div', 'node-guide');
+    const meta = el('div', 'node-guide-meta');
+    meta.append(
+      el('span', 'node-guide-badge', manifest.category || '其他'),
+      el('span', 'node-guide-badge', `v${manifest.version || '1.0.0'}`),
+      el('span', 'node-guide-badge', manifest.source === 'user' ? '用户插件' : '内置节点'),
+    );
+    body.appendChild(meta);
+    body.appendChild(el('p', 'node-guide-desc', manifest.description || '这个节点还没有填写描述。'));
+    if (manifest.guide && String(manifest.guide).trim()) {
+      const guideSection = el('section', 'node-guide-section');
+      guideSection.appendChild(el('h3', '', '节点说明'));
+      guideSection.appendChild(el('p', 'node-guide-custom', String(manifest.guide).trim()));
+      body.appendChild(guideSection);
+    }
+    if (manifest.missing || manifest.error) {
+      body.appendChild(el('div', 'warn-note', `插件状态：${manifest.missing ? '依赖缺失' : '加载失败'}${manifest.error ? `（${manifest.error}）` : ''}`));
+    }
+
+    const section = (title) => {
+      const block = el('section', 'node-guide-section');
+      block.appendChild(el('h3', '', title));
+      body.appendChild(block);
+      return block;
+    };
+
+    const inputs = Array.isArray(manifest.input_ports) ? manifest.input_ports : [];
+    const outputs = Array.isArray(manifest.output_ports) ? manifest.output_ports : [];
+    const schema = manifest.params_schema || {};
+    const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+    const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const portLabel = (port) => port.label || port.name || '端口';
+
+    const steps = section('使用步骤');
+    const list = el('ol', 'node-guide-steps');
+    list.appendChild(el('li', '', inputs.length
+      ? `连接上游：把数据接到 ${inputs.map(portLabel).join('、')}。`
+      : '这个节点没有输入端口，可以独立运行。'));
+    list.appendChild(el('li', '', required.size
+      ? `在右侧检查器填写必填参数：${[...required].map((key) => properties[key]?.title || key).join('、')}。`
+      : '参数都有默认值，按需在右侧检查器调整。'));
+    list.appendChild(el('li', '', outputs.length
+      ? `把 ${outputs.map(portLabel).join('、')} 接到下游节点，或直接运行查看结果。`
+      : '这个节点没有输出端口，适合作为流程终点。'));
+    steps.appendChild(list);
+
+    if (inputs.length || outputs.length) {
+      const portsBlock = section('端口');
+      const grid = el('div', 'node-guide-ports');
+      const column = (title, ports) => {
+        const col = el('div', 'node-guide-port-column');
+        col.appendChild(el('h4', '', title));
+        if (!ports.length) {
+          col.appendChild(el('div', 'node-guide-empty', '无'));
+          return col;
+        }
+        for (const port of ports) {
+          const row = el('div', 'node-guide-port');
+          const name = el('span', 'node-guide-port-name', portLabel(port));
+          const type = el('span', 'node-guide-port-type', String(port.type || 'any'));
+          const multi = el('span', 'node-guide-port-multi', port.multiple === false ? '单线' : '可多连');
+          row.append(name, type, multi);
+          if (port.name && port.name !== portLabel(port)) {
+            row.title = `${port.label || port.name} · ${port.name}`;
+          }
+          col.appendChild(row);
+        }
+        return col;
+      };
+      grid.append(column('输入', inputs), column('输出', outputs));
+      portsBlock.appendChild(grid);
+    }
+
+    const entries = Object.entries(properties);
+    if (entries.length) {
+      const paramsBlock = section('参数');
+      const table = el('div', 'node-guide-params');
+      for (const [key, spec] of entries) {
+        const row = el('div', 'node-guide-param');
+        const head = el('div', 'node-guide-param-head');
+        head.append(
+          el('strong', '', spec.title || key),
+          el('code', '', key),
+          required.has(key) ? el('span', 'node-guide-required', '必填') : el('span', 'node-guide-optional', '可选'),
+        );
+        const metaLine = el('div', 'node-guide-param-meta');
+        const parts = [String(spec.type || 'any')];
+        if (spec.default !== undefined) {
+          let value = '';
+          try {
+            value = typeof spec.default === 'object' ? JSON.stringify(spec.default) : String(spec.default);
+          } catch {
+            value = String(spec.default);
+          }
+          parts.push(`默认 ${value === '' ? '空' : truncate(value, 32)}`);
+        }
+        if (Array.isArray(spec.enum) && spec.enum.length) parts.push(`可选：${spec.enum.join(' / ')}`);
+        if (spec.minimum !== undefined || spec.maximum !== undefined) {
+          parts.push(`范围 ${spec.minimum ?? '−∞'}–${spec.maximum ?? '∞'}`);
+        }
+        metaLine.textContent = parts.join(' · ');
+        row.append(head, metaLine);
+        if (spec.description) row.appendChild(el('div', 'node-guide-param-desc', spec.description));
+        table.appendChild(row);
+      }
+      paramsBlock.appendChild(table);
+    }
+
+    const close = button('关闭', 'btn', () => modal.close());
+    const modal = this.showModal({
+      title: `${manifest.name || manifest.id} · 使用指南`,
+      body,
+      footer: [close],
+      width: 660,
+    });
+  }
+
   showModal({ title, body, footer = [], width = 540, onClose } = {}) {
     this.closeModal();
     const backdrop = el('div', 'modal-backdrop');

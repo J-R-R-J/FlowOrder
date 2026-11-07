@@ -88,6 +88,7 @@ class BaseNode:
     category: ClassVar[str] = "其他"
     icon: ClassVar[str] = "◆"
     version: ClassVar[str] = "1.0.0"
+    guide: ClassVar[str] = ""
     input_ports: ClassVar[list[PortSpec]] = []
     output_ports: ClassVar[list[PortSpec]] = []
     params_schema: ClassVar[dict[str, Any]] = {
@@ -140,6 +141,7 @@ class BaseNode:
             "icon": cls.icon or "◆",
             "version": cls.version,
             "source": getattr(cls, "source", "builtin"),
+            "guide": str(getattr(cls, "guide", "") or ""),
             "input_ports": [port.to_dict() for port in cls.input_ports],
             "output_ports": [port.to_dict() for port in cls.output_ports],
             "params_schema": copy.deepcopy(cls.params_schema),

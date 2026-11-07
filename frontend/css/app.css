@@ -442,9 +442,42 @@ a { color: var(--blue); text-underline-offset: 2px; }
 .library-node h3 { margin: 12px 0 5px; font-size: 14px; font-weight: 500; letter-spacing: -0.01em; }
 .library-node p { margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 37px; }
 .library-node-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 13px; padding-top: 11px; border-top: 1px solid var(--border-soft); }
+.library-node-actions { display: flex; align-items: center; gap: 5px; }
+.library-node-actions .btn.small { height: 27px; padding: 0 9px; font-size: 10.5px; }
 .library-node-code { color: var(--text-4); font-family: var(--mono); font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-node .btn { opacity: .55; transition: opacity .18s ease; }
 .library-node:hover .btn, .library-node:focus-within .btn { opacity: 1; }
+
+/* 节点使用指南 */
+.node-guide-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.node-guide-badge { padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-4); font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.08em; }
+.node-guide-desc { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.75; }
+.node-guide-custom { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.8; white-space: pre-wrap; }
+.node-guide-section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-soft); }
+.node-guide-section h3 { margin: 0 0 10px; color: var(--text-4); font-family: var(--mono); font-size: 9px; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; }
+.node-guide-steps { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 12px; line-height: 1.85; }
+.node-guide-ports { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.node-guide-port-column h4 { margin: 0 0 4px; color: var(--text-3); font-size: 10.5px; font-weight: 500; }
+.node-guide-port { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border-soft); }
+.node-guide-port:last-child { border-bottom: 0; }
+.node-guide-port-name { flex: 1; min-width: 0; color: var(--text-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-guide-port-type { padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.055); color: var(--text-4); font-family: var(--mono); font-size: 8.5px; }
+.node-guide-port-multi { color: var(--text-4); font-size: 9px; white-space: nowrap; }
+.node-guide-empty { color: var(--text-4); font-size: 11px; padding: 6px 0; }
+.node-guide-param { padding: 9px 0; border-bottom: 1px solid var(--border-soft); }
+.node-guide-param:last-child { border-bottom: 0; }
+.node-guide-param-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.node-guide-param-head strong { color: var(--text); font-size: 12px; font-weight: 500; }
+.node-guide-param-head code { color: var(--text-4); font-family: var(--mono); font-size: 9.5px; }
+.node-guide-required, .node-guide-optional { margin-left: auto; padding: 1px 6px; border-radius: 999px; font-size: 8.5px; }
+.node-guide-required { background: var(--amber-soft); color: var(--amber); }
+.node-guide-optional { color: var(--text-4); }
+.node-guide-param-meta { margin-top: 3px; color: var(--text-4); font-size: 10px; line-height: 1.5; }
+.node-guide-param-desc { margin-top: 3px; color: var(--text-3); font-size: 11px; line-height: 1.6; }
+[data-theme="light"] .node-guide-port-type { background: rgba(0, 0, 0, 0.05); }
+@media (max-width: 620px) {
+  .node-guide-ports { grid-template-columns: 1fr; gap: 12px; }
+}
 
 .templates-grid {
   display: grid;

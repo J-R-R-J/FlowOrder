@@ -29,9 +29,10 @@ function button(text, className, onClick) {
 }
 
 export class NodeLibraryPage {
-  constructor(store, { onAdd, onRefresh, notify } = {}) {
+  constructor(store, { onAdd, onGuide, onRefresh, notify } = {}) {
     this.store = store;
     this.onAdd = onAdd;
+    this.onGuide = onGuide;
     this.onRefresh = onRefresh;
     this.notify = notify || (() => {});
     this.root = document.getElementById('node-library-grid');
@@ -126,13 +127,21 @@ export class NodeLibraryPage {
     card.appendChild(el('p', '', manifest.description || '尚无描述'));
     const foot = el('div', 'library-node-foot');
     foot.appendChild(el('code', 'library-node-code', manifest.id));
+    const actions = el('div', 'library-node-actions');
+    const guide = button('使用指南', 'btn small ghost', (event) => {
+      event.stopPropagation();
+      this.onGuide?.(manifest);
+    });
+    guide.title = `${manifest.name || manifest.id} 的使用指南`;
+    actions.appendChild(guide);
     const add = button(manifest.missing ? '未安装' : '加入画布', 'btn small subtle', (event) => {
       event.stopPropagation();
       if (manifest.missing) return;
       this.onAdd?.(manifest.id);
     });
     add.disabled = Boolean(manifest.missing);
-    foot.appendChild(add);
+    actions.appendChild(add);
+    foot.appendChild(actions);
     card.appendChild(foot);
     if (!manifest.missing) {
       card.addEventListener('click', () => this.onAdd?.(manifest.id));

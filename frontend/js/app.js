@@ -75,6 +75,7 @@ async function boot() {
   nodeLibrary = new NodeLibraryPage(store, {
     notify,
     onRefresh: reloadPlugins,
+    onGuide: (manifest) => panels.showNodeGuide(manifest),
     onAdd: (type) => {
       showView('workflow');
       requestAnimationFrame(() => {
