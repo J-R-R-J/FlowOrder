@@ -1,6 +1,6 @@
-/* 独立页面：模板库与运行记录。 */
+/* 独立页面：节点库、模板库与运行记录。 */
 
-import { formatDateTime, formatDuration, truncate } from './model.js';
+import { CATEGORIES, categoryClass, formatDateTime, formatDuration, truncate } from './model.js';
 
 const STATUS_TEXT = {
   queued: '排队',
@@ -26,6 +26,127 @@ function button(text, className, onClick) {
     onClick(event);
   });
   return node;
+}
+
+export class NodeLibraryPage {
+  constructor(store, { onAdd, onRefresh, notify } = {}) {
+    this.store = store;
+    this.onAdd = onAdd;
+    this.onRefresh = onRefresh;
+    this.notify = notify || (() => {});
+    this.root = document.getElementById('node-library-grid');
+    this.search = document.getElementById('node-search');
+    this.filterRoot = document.getElementById('node-category-filter');
+    this.term = '';
+    this.category = '全部';
+    this.bind();
+    this.store.on('manifests', () => this.render());
+    this.render();
+  }
+
+  bind() {
+    this.search?.addEventListener('input', () => {
+      this.term = this.search.value.trim().toLowerCase();
+      this.render();
+    });
+    this.filterRoot?.addEventListener('click', (event) => {
+      const chip = event.target.closest('[data-category]');
+      if (!chip) return;
+      this.category = chip.dataset.category;
+      this.render();
+    });
+    document.getElementById('btn-refresh-node-library')?.addEventListener('click', () => this.onRefresh?.());
+  }
+
+  categories() {
+    const manifests = this.store.state.manifests || [];
+    const present = new Set(manifests.map((item) => item.category || '其他'));
+    return ['全部', ...CATEGORIES.filter((category) => present.has(category))];
+  }
+
+  renderFilters(manifests) {
+    if (!this.filterRoot) return;
+    const categories = this.categories();
+    if (this.category !== '全部' && !categories.includes(this.category)) this.category = '全部';
+    const chips = categories.map((category) => {
+      const count = category === '全部'
+        ? manifests.length
+        : manifests.filter((item) => (item.category || '其他') === category).length;
+      const chip = el('button', `chip${category === this.category ? ' active' : ''}`, `${category} ${count}`);
+      chip.type = 'button';
+      chip.dataset.category = category;
+      return chip;
+    });
+    this.filterRoot.replaceChildren(...chips);
+  }
+
+  render() {
+    if (!this.root) return;
+    const manifests = this.store.state.manifests || [];
+    this.renderFilters(manifests);
+    const term = this.term;
+    const visible = manifests.filter((item) => {
+      const category = item.category || '其他';
+      if (this.category !== '全部' && category !== this.category) return false;
+      if (!term) return true;
+      return `${item.name} ${item.description} ${item.id} ${category}`.toLowerCase().includes(term);
+    });
+    if (!visible.length) {
+      this.root.replaceChildren(el('div', 'empty-state', term ? '没有匹配的节点。' : '还没有可用节点。检查插件目录后重新扫描。'));
+      return;
+    }
+    const order = [...CATEGORIES.filter((category) => category !== '其他'), '其他'];
+    const groups = [];
+    for (const category of order) {
+      const items = visible
+        .filter((item) => (item.category || '其他') === category)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN'));
+      if (!items.length) continue;
+      const section = el('section', `library-group ${categoryClass(category)}`);
+      const head = el('div', 'library-group-head');
+      head.append(el('h2', '', category), el('span', '', `${items.length} 个节点`));
+      const grid = el('div', 'library-grid');
+      grid.append(...items.map((manifest) => this.card(manifest, category)));
+      section.append(head, grid);
+      groups.push(section);
+    }
+    this.root.replaceChildren(...groups);
+  }
+
+  card(manifest, category) {
+    const card = el('article', 'library-node');
+    card.dataset.nodeType = manifest.id;
+    card.tabIndex = 0;
+    const head = el('div', 'library-node-head');
+    const icon = el('span', 'library-node-icon', manifest.icon || '◆');
+    const tag = el('span', 'library-node-cat', category);
+    head.append(icon, tag);
+    card.appendChild(head);
+    card.appendChild(el('h3', '', manifest.name || manifest.id));
+    card.appendChild(el('p', '', manifest.description || '尚无描述'));
+    const foot = el('div', 'library-node-foot');
+    foot.appendChild(el('code', 'library-node-code', manifest.id));
+    const add = button(manifest.missing ? '未安装' : '加入画布', 'btn small subtle', (event) => {
+      event.stopPropagation();
+      if (manifest.missing) return;
+      this.onAdd?.(manifest.id);
+    });
+    add.disabled = Boolean(manifest.missing);
+    foot.appendChild(add);
+    card.appendChild(foot);
+    if (!manifest.missing) {
+      card.addEventListener('click', () => this.onAdd?.(manifest.id));
+      card.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') this.onAdd?.(manifest.id);
+      });
+      card.draggable = true;
+      card.addEventListener('dragstart', (event) => {
+        event.dataTransfer?.setData('text/plain', manifest.id);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy';
+      });
+    }
+    return card;
+  }
 }
 
 export class TemplatesPage {

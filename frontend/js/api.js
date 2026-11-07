@@ -75,9 +75,12 @@ export const api = {
       method: 'POST',
       body: { api_key: apiKey },
     }),
+  providerBalance: (id) => request(`/api/providers/${encodeURIComponent(id)}/balance`),
   files: (limit = 30) => request(`/api/files?limit=${limit}`),
   uploadFile: (filename, base64) =>
     request('/api/files/upload', { method: 'POST', body: { filename, data: base64 } }),
+  fileInfo: (path) => request(`/api/files/info?path=${encodeURIComponent(path)}`),
+  openFile: (path) => request('/api/files/open', { method: 'POST', body: { path } }),
   automation: () => request('/api/automation'),
   checkAutomation: () => request('/api/automation/check', { method: 'POST' }),
   network: () => request('/api/network'),

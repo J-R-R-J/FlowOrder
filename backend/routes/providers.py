@@ -9,6 +9,7 @@ from ..context import AppContext
 from ..providers import (
     PROVIDERS,
     ProviderError,
+    fetch_balance,
     get_provider,
     list_models,
     secret_name,
@@ -106,6 +107,19 @@ def build_router(ctx: AppContext) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (ProviderError, SecretError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @router.get("/api/providers/{provider_id}/balance")
+    def provider_balance(provider_id: str) -> dict:
+        try:
+            return fetch_balance(
+                provider_id=provider_id,
+                config=ctx.config,
+                store=_store(),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ProviderError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @router.post("/api/providers/{provider_id}/models")

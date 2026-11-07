@@ -41,6 +41,7 @@ class Provider:
     reasoning: str = "none"  # none | effort | qwen | glm | volc
     supports_json: bool = True
     tags: tuple[str, ...] = field(default_factory=tuple)
+    requires_key: bool = True
 
     def public(self, store: SecretStore) -> dict[str, Any]:
         env_hit = next((name for name in self.env_names if os.environ.get(name)), "")
@@ -66,9 +67,10 @@ class Provider:
             "reasoning": self.reasoning,
             "supports_json": self.supports_json,
             "tags": list(self.tags),
-            "configured": bool(value),
-            "masked": masked(value),
-            "source": source,
+            "requires_key": self.requires_key,
+            "configured": bool(value) or not self.requires_key,
+            "masked": masked(value) if self.requires_key else "本地服务",
+            "source": source if self.requires_key else "local",
         }
 
 
@@ -145,6 +147,19 @@ PROVIDERS: tuple[Provider, ...] = (
         reasoning="effort",
         tags=("通用", "推理"),
     ),
+    Provider(
+        id="ollama",
+        name="Ollama",
+        vendor="本地服务",
+        base_url="http://127.0.0.1:11434/v1",
+        env_names=(),
+        models=(),
+        docs="https://ollama.com/",
+        note="本地 OpenAI 兼容接口；先在设置里填写服务地址并拉取模型，无需 API Key。",
+        reasoning="none",
+        tags=("本地", "离线"),
+        requires_key=False,
+    ),
 )
 
 PROVIDER_BY_ID = {provider.id: provider for provider in PROVIDERS}
@@ -166,6 +181,8 @@ def provider_env_mapping() -> dict[str, tuple[str, ...]]:
 
 
 def resolve_api_key(provider: Provider, store: SecretStore) -> str:
+    if not provider.requires_key:
+        return ""
     for env_name in provider.env_names:
         value = os.environ.get(env_name, "").strip()
         if value:
@@ -173,8 +190,13 @@ def resolve_api_key(provider: Provider, store: SecretStore) -> str:
     return store.get(secret_name(provider.id)).strip()
 
 
-def _endpoint(provider: Provider, path: str = "/chat/completions") -> str:
-    return provider.base_url.rstrip("/") + path
+def _endpoint(provider: Provider, path: str = "/chat/completions", config: AppConfig | None = None) -> str:
+    base = provider.base_url
+    if provider.id == "ollama" and config is not None:
+        base = str(getattr(config.agent, "ollama_url", "") or base).rstrip("/")
+        if not base.endswith("/v1"):
+            base += "/v1"
+    return base.rstrip("/") + path
 
 
 def _message_text(content: Any) -> str:
@@ -352,12 +374,14 @@ def chat(
     if not model:
         raise ValueError("请填写模型名称")
     api_key = (api_key or "").strip() or resolve_api_key(provider, store)
-    if not api_key:
+    if provider.requires_key and not api_key:
         envs = " / ".join(provider.env_names)
         raise ValueError(
             f"{provider.name} 尚未配置 API Key。请到「设置 → 模型与密钥」加密保存，"
             f"或设置环境变量 {envs}。"
         )
+    if not provider.requires_key and not api_key:
+        api_key = "ollama"
     payload = build_payload(
         provider,
         model=model,
@@ -367,7 +391,7 @@ def chat(
         reasoning_effort=reasoning_effort,
         response_format=response_format,
     )
-    url = _endpoint(provider)
+    url = _endpoint(provider, config=config)
     started = time.perf_counter()
     attempts = [payload]
     attempts.append(_strip_optional(payload))
@@ -520,6 +544,89 @@ def _get_error_message(raw: bytes, api_key: str) -> str:
     return message
 
 
+def fetch_balance(
+    *,
+    provider_id: str,
+    config: AppConfig,
+    store: SecretStore,
+    api_key: str | None = None,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
+    """查询厂商余额；仅实现公开了 Billing 接口的厂商，其余返回 supported=False。"""
+    provider = get_provider(provider_id)
+    if provider.id not in {"deepseek", "kimi"}:
+        return {
+            "supported": False,
+            "provider": provider.id,
+            "name": provider.name,
+            "message": f"{provider.name} 未开放余额查询接口，请到厂商控制台查看。",
+        }
+    key = (api_key or "").strip() or resolve_api_key(provider, store)
+    if provider.requires_key and not key:
+        raise ValueError(f"{provider.name} 尚未配置 API Key")
+    base = provider.base_url.rstrip("/")
+    if provider.id == "deepseek":
+        url = base.removesuffix("/v1") + "/user/balance"
+    else:
+        url = base + "/users/me/balance"
+    request = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Accept": "application/json",
+            "User-Agent": "FlowOrder/0.2 (+local)",
+        },
+    )
+    opener = build_opener(config.network, store)
+    try:
+        with opener.open(request, timeout=float(timeout)) as response:
+            raw = response.read(2 * 1024 * 1024)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(1 * 1024 * 1024)
+        message = _get_error_message(raw, key)
+        raise ProviderHTTPError(exc.code, message or f"HTTP {exc.code}") from exc
+    except urllib.error.URLError as exc:
+        raise ProviderNetworkError(describe_error(exc).replace(key, "***")) from exc
+    except TimeoutError as exc:
+        raise ProviderNetworkError("余额查询超时") from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        raise ProviderProtocolError("余额接口返回的不是 JSON") from exc
+    if not isinstance(data, dict):
+        raise ProviderProtocolError("余额接口返回格式异常")
+
+    currency = "CNY"
+    total = ""
+    details: list[dict[str, str]] = []
+    if provider.id == "deepseek":
+        infos = data.get("balance_infos")
+        info = infos[0] if isinstance(infos, list) and infos and isinstance(infos[0], dict) else {}
+        currency = str(info.get("currency") or "CNY")
+        total = str(info.get("total_balance") or "")
+        details = [
+            {"label": "赠送", "value": str(info.get("granted_balance") or "0")},
+            {"label": "充值", "value": str(info.get("topped_up_balance") or "0")},
+        ]
+    else:
+        info = data.get("data") if isinstance(data.get("data"), dict) else data
+        total = str(info.get("available_balance") or info.get("balance") or "")
+        details = [
+            {"label": "现金", "value": str(info.get("cash_balance") or "0")},
+            {"label": "代金券", "value": str(info.get("voucher_balance") or "0")},
+        ]
+    return {
+        "supported": True,
+        "provider": provider.id,
+        "name": provider.name,
+        "currency": currency,
+        "total": total,
+        "details": details,
+        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
 def list_models(
     *,
     provider_id: str,
@@ -531,14 +638,16 @@ def list_models(
     """读取提供商可用模型；部分厂商不开放列表接口时回退到内置建议。"""
     provider = get_provider(provider_id)
     key = (api_key or "").strip() or resolve_api_key(provider, store)
-    if not key:
+    if provider.requires_key and not key:
         envs = " / ".join(provider.env_names)
         raise ValueError(
             f"{provider.name} 尚未配置 API Key。请粘贴 Key 后测试，或先加密保存；"
             f"也可以设置环境变量 {envs}。"
         )
+    if not provider.requires_key and not key:
+        key = "ollama"
 
-    url = _endpoint(provider, "/models")
+    url = _endpoint(provider, "/models", config)
     request = urllib.request.Request(
         url,
         method="GET",

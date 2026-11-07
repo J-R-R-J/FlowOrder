@@ -36,6 +36,7 @@
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.5"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-node" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/><path d="M10 7h4a3 3 0 0 1 3 3v4"/></symbol>
     <symbol id="i-run" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 8.5v7l5.5-3.5z"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.5" cy="15.5" r="3.5"/><path d="m11 13 8-8m-3 0h3v3"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.2 2.9 7.4 7 9 4.1-1.6 7-4.8 7-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
@@ -56,6 +57,9 @@
       <nav class="main-nav" aria-label="主导航">
         <button class="nav-item active" data-view="workflow">
           <svg class="icon"><use href="#i-grid"></use></svg><span>工作流</span>
+        </button>
+        <button class="nav-item" data-view="nodes">
+          <svg class="icon"><use href="#i-node"></use></svg><span>节点</span>
         </button>
         <button class="nav-item" data-view="templates">
           <svg class="icon"><use href="#i-template"></use></svg><span>模板</span>
@@ -249,6 +253,25 @@
           </div>
           <div id="log-list" class="log-list" role="log" aria-live="polite"></div>
         </footer>
+      </section>
+
+      <!-- 节点库 -->
+      <section id="view-nodes" class="view page-view hidden">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">NODE LIBRARY</span>
+            <h1>节点</h1>
+            <p>浏览全部可用节点，搜索或按分类筛选；点击卡片即可加入当前画布。</p>
+          </div>
+          <div class="page-actions">
+            <button id="btn-refresh-node-library" class="btn subtle"><svg class="icon"><use href="#i-refresh"></use></svg>重新扫描</button>
+          </div>
+        </div>
+        <div class="page-toolbar">
+          <label class="search-box wide"><svg class="icon"><use href="#i-search"></use></svg><input id="node-search" type="search" placeholder="搜索节点名称、描述或 ID…"></label>
+        </div>
+        <div id="node-category-filter" class="chip-row node-filter-bar" aria-label="节点分类"></div>
+        <div id="node-library-grid" class="library-groups"></div>
       </section>
 
       <!-- 模板库 -->

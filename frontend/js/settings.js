@@ -213,6 +213,72 @@ export class SettingsView {
   // ------------------------------------------------------------------
   // 模型与密钥
   // ------------------------------------------------------------------
+  providerBalanceCard(providerData) {
+    const body = el('div');
+    const configured = providerData.filter((item) => item.configured && item.requires_key !== false);
+    const refreshers = [];
+    if (!configured.length) {
+      body.appendChild(el('div', 'empty-note', '绑定 API Key 后，这里会异步显示可查询的厂商余额；不会阻塞设置页。'));
+      return card('API 余额', '已绑定密钥的厂商余额；按需异步读取，失败可单独重试。', body);
+    }
+    const list = el('div', 'balance-list');
+    for (const provider of configured) {
+      const row = el('div', 'balance-row');
+      const copy = el('div', 'balance-copy');
+      copy.append(
+        el('div', 'balance-name', provider.name),
+        el('div', 'balance-note', provider.vendor),
+      );
+      const value = el('div', 'balance-value', '读取中…');
+      const note = el('div', 'balance-note', '');
+      const text = el('div', 'balance-text');
+      text.append(value, note);
+      const refresh = button('刷新', 'link-btn', () => load());
+      const actions = el('div', 'balance-actions');
+      actions.append(text, refresh);
+      row.append(copy, actions);
+      list.appendChild(row);
+
+      const load = async () => {
+        row.classList.add('loading');
+        row.classList.remove('error');
+        value.textContent = '读取中…';
+        note.textContent = '';
+        try {
+          const result = await api.providerBalance(provider.id);
+          if (!result.supported) {
+            row.classList.add('muted');
+            value.textContent = '不支持余额查询';
+            note.textContent = result.message || '请到厂商控制台查看';
+            return;
+          }
+          row.classList.remove('muted');
+          value.textContent = `${result.currency || 'CNY'} ${result.total || '0'}`;
+          note.textContent = (result.details || [])
+            .filter((item) => item.value)
+            .map((item) => `${item.label} ${item.value}`)
+            .join(' · ');
+        } catch (error) {
+          row.classList.add('error');
+          value.textContent = '获取失败';
+          note.textContent = error.message || '点击刷新重试';
+        } finally {
+          row.classList.remove('loading');
+        }
+      };
+      refreshers.push(load);
+      load();
+    }
+    body.appendChild(list);
+    const refreshAll = button('刷新全部', 'btn small subtle', () => refreshers.forEach((run) => run()));
+    return card(
+      'API 余额',
+      '已绑定密钥的厂商余额；按需异步读取，失败可单独重试。',
+      body,
+      refreshAll,
+    );
+  }
+
   renderProviders() {
     const wrap = el('div');
     const config = this.data.config;
@@ -269,6 +335,32 @@ export class SettingsView {
       defaults,
     );
 
+    const local = el('div');
+    const localGrid = el('div', 'settings-grid');
+    const ollamaUrl = input('text', config.agent?.ollama_url || 'http://127.0.0.1:11434');
+    const routerModel = input('text', config.agent?.ollama_router_model || '', '例如 qwen2.5:3b；留空则只用规则路由');
+    const routerTimeout = numberInput(config.agent?.router_timeout || 8, { min: 1, max: 120 });
+    localGrid.append(
+      field('Ollama 服务地址', ollamaUrl, '默认为 http://127.0.0.1:11434；自动补全 /v1 兼容路径。'),
+      field('本地路由模型', routerModel, '智能路由用它判断请求复杂度；本地不可用时自动降级到规则与默认 API。'),
+      field('路由探测超时（秒）', routerTimeout, '健康检查与本地判断的总超时，建议 5–15 秒。'),
+    );
+    const localActions = el('div', 'settings-actions');
+    localActions.appendChild(button('保存本地模型设置', 'btn primary', async () => {
+      await this.saveConfig((candidate) => {
+        candidate.agent = candidate.agent || {};
+        candidate.agent.ollama_url = ollamaUrl.value.trim() || 'http://127.0.0.1:11434';
+        candidate.agent.ollama_router_model = routerModel.value.trim();
+        candidate.agent.router_timeout = clampInt(routerTimeout.value, 1, 120, 8);
+      }, '本地模型设置已保存');
+    }));
+    local.append(localGrid, localActions);
+    const localCard = card(
+      '本地模型（Ollama）',
+      '无需 API Key。填写服务地址后可拉取本地模型，并通过智能路由节点在本地与云端之间分发请求。',
+      local,
+    );
+
     const list = el('div', 'provider-list');
     for (const provider of providerData) {
       list.appendChild(this.providerCard(provider, {
@@ -283,12 +375,12 @@ export class SettingsView {
       }));
     }
     const listCard = card(
-      'API 密钥',
-      '支持 DeepSeek、Kimi、通义千问、GLM、火山引擎与 OpenAI 兼容接口。',
+      'API 密钥与本地服务',
+      '支持 DeepSeek、Kimi、通义千问、GLM、火山引擎、OpenAI 兼容接口与本地 Ollama。',
       list,
     );
 
-    wrap.append(security.cloneNode(true), defaultsCard, listCard);
+    wrap.append(this.providerBalanceCard(providerData), security.cloneNode(true), defaultsCard, localCard, listCard);
     return wrap;
   }
 
@@ -301,14 +393,17 @@ export class SettingsView {
     copy.appendChild(el('span', '', `${provider.vendor} · ${provider.note || ''}`));
     const status = el('div', `provider-status${provider.configured ? ' ok' : ''}`);
     status.appendChild(el('span', 'dot'));
-    status.appendChild(el('span', '', provider.configured ? (provider.source === 'env' ? '环境变量' : '已加密保存') : '未配置'));
+    status.appendChild(el('span', '', provider.requires_key === false
+      ? '本地服务'
+      : (provider.configured ? (provider.source === 'env' ? '环境变量' : '已加密保存') : '未配置')));
     head.append(logo, copy, status);
 
     const body = el('div', 'provider-body');
-    const keyInput = input('password', '', provider.configured ? `已配置 ${provider.masked}，留空不修改` : '粘贴 API Key');
-    keyInput.autocomplete = 'new-password';
+    const needsKey = provider.requires_key !== false;
+    const keyInput = needsKey ? input('password', '', provider.configured ? `已配置 ${provider.masked}，留空不修改` : '粘贴 API Key') : null;
+    if (keyInput) keyInput.autocomplete = 'new-password';
     const keyRow = el('div', 'key-input-row');
-    keyRow.appendChild(keyInput);
+    if (keyInput) keyRow.appendChild(keyInput);
     let probeModel = '';
     const testButton = button('测试连通', 'btn small', async () => {
       testButton.disabled = true;
@@ -316,7 +411,7 @@ export class SettingsView {
       try {
         const result = await api.testProvider(provider.id, {
           model: probeModel,
-          apiKey: keyInput.value.trim(),
+          apiKey: keyInput ? keyInput.value.trim() : '',
         });
         this.notify(`${provider.name} 连通：${result.latency_ms} ms · ${result.model || ''} · ${result.reply || 'ok'}`, 'success');
         status.className = 'provider-status ok';
@@ -330,14 +425,24 @@ export class SettingsView {
         testButton.textContent = '测试连通';
       }
     });
-    keyRow.appendChild(testButton);
-    body.appendChild(keyRow);
+    if (needsKey) {
+      keyRow.appendChild(testButton);
+      body.appendChild(keyRow);
+    } else {
+      body.appendChild(el('span', 'hint', '无需 API Key；先填写上方 Ollama 服务地址，再「获取可用模型」。'));
+    }
 
     const meta = el('div', 'provider-meta');
     for (const tag of provider.tags || []) meta.appendChild(el('span', 'provider-tag', tag));
     for (const env of provider.env_names || []) meta.appendChild(el('span', 'provider-tag env', env));
     body.appendChild(meta);
-    body.appendChild(el('span', 'hint', `接口：${provider.base_url}/chat/completions · 模型建议：${(provider.models || []).slice(0, 3).join(' / ')}`));
+    const rawBase = provider.id === 'ollama'
+      ? String(this.data.config?.agent?.ollama_url || provider.base_url)
+      : provider.base_url;
+    const base = rawBase.replace(/\/+$/, '');
+    const endpoint = `${base}${provider.id === 'ollama' && !base.endsWith('/v1') ? '/v1' : ''}/chat/completions`;
+    const suggestions = (provider.models || []).slice(0, 3).join(' / ');
+    body.appendChild(el('span', 'hint', `接口：${endpoint}${suggestions ? ` · 模型建议：${suggestions}` : ' · 点击「获取可用模型」读取本地模型'}`));
 
     const modelsRow = el('div', 'provider-models');
     modelsRow.hidden = true;
@@ -348,7 +453,7 @@ export class SettingsView {
       modelsButton.disabled = true;
       modelsButton.textContent = '读取中…';
       try {
-        const result = await api.listProviderModels(provider.id, keyInput.value.trim());
+        const result = await api.listProviderModels(provider.id, keyInput ? keyInput.value.trim() : '');
         const names = result.models || [];
         if (!names.length) throw new Error('没有读到模型名称');
         const modelSelect = select(names.map((name) => [name, name]), probeModel || names[0]);
@@ -383,34 +488,39 @@ export class SettingsView {
         modelsButton.textContent = '获取可用模型';
       }
     });
-    actions.appendChild(button('加密保存密钥', 'btn small primary', async () => {
-      const value = keyInput.value.trim();
-      if (!value) {
-        this.notify('请先粘贴 API Key', 'warning');
-        return;
-      }
-      try {
-        const result = await api.saveProviderKey(provider.id, value);
-        keyInput.value = '';
-        this.notify(result.message || `${provider.name} 密钥已加密保存`, 'success');
-        await this.reload();
-      } catch (error) {
-        this.notify(error.message || '保存密钥失败', 'error');
-      }
-    }));
+    if (needsKey) {
+      actions.appendChild(button('加密保存密钥', 'btn small primary', async () => {
+        const value = keyInput.value.trim();
+        if (!value) {
+          this.notify('请先粘贴 API Key', 'warning');
+          return;
+        }
+        try {
+          const result = await api.saveProviderKey(provider.id, value);
+          keyInput.value = '';
+          this.notify(result.message || `${provider.name} 密钥已加密保存`, 'success');
+          await this.reload();
+        } catch (error) {
+          this.notify(error.message || '保存密钥失败', 'error');
+        }
+      }));
+    }
     actions.appendChild(modelsButton);
-    actions.appendChild(button('清除', 'btn small danger-text', async () => {
-      const ok = await this.confirm('清除密钥', `确定清除 ${provider.name} 的本地加密密钥吗？环境变量中的密钥不会被修改。`);
-      if (!ok) return;
-      try {
-        await api.deleteProviderKey(provider.id);
-        this.notify(`${provider.name} 本地密钥已清除`, 'success');
-        await this.reload();
-      } catch (error) {
-        this.notify(error.message || '清除失败', 'error');
-      }
-    }));
-    actions.appendChild(button('获取密钥 ↗', 'btn small ghost', () => window.open(provider.docs, '_blank', 'noopener')));
+    if (!needsKey) actions.appendChild(testButton);
+    if (needsKey) {
+      actions.appendChild(button('清除', 'btn small danger-text', async () => {
+        const ok = await this.confirm('清除密钥', `确定清除 ${provider.name} 的本地加密密钥吗？环境变量中的密钥不会被修改。`);
+        if (!ok) return;
+        try {
+          await api.deleteProviderKey(provider.id);
+          this.notify(`${provider.name} 本地密钥已清除`, 'success');
+          await this.reload();
+        } catch (error) {
+          this.notify(error.message || '清除失败', 'error');
+        }
+      }));
+    }
+    actions.appendChild(button(needsKey ? '获取密钥 ↗' : 'Ollama 文档 ↗', 'btn small ghost', () => window.open(provider.docs, '_blank', 'noopener')));
     body.appendChild(actions);
     node.append(head, body);
     return node;

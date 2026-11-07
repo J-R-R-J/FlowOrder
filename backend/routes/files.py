@@ -1,15 +1,20 @@
-"""文件上传、下载与最近文件。"""
+"""文件上传、下载、预览与“用默认应用打开”。"""
 
 from __future__ import annotations
 
 import mimetypes
+import os
+import subprocess
+import sys
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..context import AppContext
-from ..files import FileError, download_target, recent_files, save_upload
+from ..files import FileError, download_target, recent_files, resolve_input, save_upload
+
+MAX_PREVIEW_BYTES = 50 * 1024 * 1024
 
 
 class UploadRequest(BaseModel):
@@ -17,6 +22,12 @@ class UploadRequest(BaseModel):
 
     filename: str = Field(default="file")
     data: str = Field(min_length=1)
+
+
+class OpenRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    path: str = Field(min_length=1, max_length=4096)
 
 
 def build_router(ctx: AppContext) -> APIRouter:
@@ -54,6 +65,65 @@ def build_router(ctx: AppContext) -> APIRouter:
         media_type = mimetypes.guess_type(target.name)[0] or ""
         if not media_type.startswith("image/") or media_type == "image/svg+xml":
             raise HTTPException(status_code=400, detail="只能预览位图图片")
+        try:
+            size = target.stat().st_size
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail=f"读取文件失败：{exc}") from exc
+        if size > MAX_PREVIEW_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"文件 {size / 1024 / 1024:.1f} MB，超过预览上限 {MAX_PREVIEW_BYTES // 1024 // 1024} MB",
+            )
         return FileResponse(target, media_type=media_type)
+
+    @router.get("/api/files/info")
+    def info(path: str = Query(..., min_length=1)) -> dict:
+        """预览前的元信息：存在性、大小、类型；前端据此决定缩略图或通用文件卡。"""
+        try:
+            target = resolve_input(ctx.paths, path)
+        except (FileError, OSError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        try:
+            stat = target.stat()
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail=f"读取文件失败：{exc}") from exc
+        media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        relative = ""
+        try:
+            relative = target.relative_to(ctx.paths.root).as_posix()
+        except ValueError:
+            relative = ""
+        return {
+            "name": target.name,
+            "path": str(path),
+            "relative_path": relative,
+            "absolute_path": str(target),
+            "size": stat.st_size,
+            "mime": media_type,
+            "suffix": target.suffix.lower(),
+            "is_image": media_type.startswith("image/") and media_type != "image/svg+xml",
+            "is_previewable": bool(relative.split("/", 1)[0] in {"uploads", "outputs"}),
+            "preview_limit": MAX_PREVIEW_BYTES,
+        }
+
+    @router.post("/api/files/open")
+    def open_file(payload: OpenRequest = Body(...)) -> dict:
+        """用系统默认程序打开文件；失败时返回可读错误，不静默。"""
+        try:
+            target = resolve_input(ctx.paths, payload.path)
+        except (FileError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(target)], close_fds=True)
+            else:
+                subprocess.Popen(["xdg-open", str(target)], close_fds=True)
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=f"没有可用的默认打开程序：{exc}") from exc
+        except Exception as exc:  # os.startfile 可能抛出 Windows 错误
+            raise HTTPException(status_code=400, detail=f"打开文件失败：{exc}") from exc
+        return {"ok": True, "path": str(target)}
 
     return router

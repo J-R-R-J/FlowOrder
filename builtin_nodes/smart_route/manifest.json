@@ -1,0 +1,64 @@
+{
+  "id": "smart_route",
+  "name": "智能路由",
+  "description": "用本地 Ollama 轻量模型判断请求复杂度，在本地与云端模型之间分发；本地故障时自动降级到规则与默认 API。",
+  "category": "AI 模型",
+  "icon": "⇄",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "SmartRouteNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"},
+    {"name": "prompt", "type": "string", "label": "提示词"},
+    {"name": "models", "type": "any", "label": "候选模型"},
+    {"name": "history", "type": "array", "label": "对话历史"}
+  ],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "文本"},
+    {"name": "json", "type": "any", "label": "JSON"},
+    {"name": "decision", "type": "dict", "label": "路由决策"},
+    {"name": "usage", "type": "dict", "label": "用量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "candidates": {
+        "type": "string",
+        "title": "候选模型（每行一个）",
+        "format": "textarea",
+        "default": "",
+        "description": "格式：provider:model，例如 ollama:qwen2.5:3b / deepseek:deepseek-chat。按从轻到强排序。"
+      },
+      "system_prompt": {
+        "type": "string",
+        "title": "系统提示词",
+        "format": "textarea",
+        "default": "你是一个严谨的工作流助手。只输出用户要求的内容。"
+      },
+      "prompt": {
+        "type": "string",
+        "title": "用户提示词",
+        "format": "textarea",
+        "default": "{{input.text}}"
+      },
+      "use_local_router": {"type": "boolean", "title": "优先用本地模型做判断", "default": true},
+      "router_model": {
+        "type": "string",
+        "title": "本地判断模型",
+        "default": "",
+        "description": "留空使用设置中的「本地路由模型」；本地不可用时自动改用规则。"
+      },
+      "fallback_provider": {"type": "string", "title": "兜底提供商", "default": ""},
+      "fallback_model": {"type": "string", "title": "兜底模型", "default": ""},
+      "temperature": {"type": "number", "title": "温度", "default": 0.4, "minimum": 0, "maximum": 2},
+      "max_tokens": {"type": "integer", "title": "最大输出 Token", "default": 2048, "minimum": 1, "maximum": 65536},
+      "response_format": {
+        "type": "string",
+        "title": "输出格式",
+        "enum": ["text", "json"],
+        "default": "text"
+      },
+      "timeout": {"type": "number", "title": "调用超时（秒）", "default": 120}
+    }
+  }
+}

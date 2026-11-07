@@ -1,15 +1,15 @@
 {
-  "schemaVersion": 1,
   "id": "delay",
   "name": "等待",
-  "description": "按秒等待，期间可被取消。适合演示串行节奏或给外部服务留出时间。",
+  "description": "按秒等待，期间可被取消；上游可动态传入等待时间，超过阈值自动截断。",
   "category": "工具",
   "icon": "◷",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "main.py",
   "entry_class": "DelayNode",
   "input_ports": [
-    {"name": "input", "type": "any", "label": "输入"}
+    {"name": "input", "type": "any", "label": "输入"},
+    {"name": "wait_time", "type": "number", "label": "等待时间", "multiple": false}
   ],
   "output_ports": [
     {"name": "done", "type": "boolean", "label": "完成"}
@@ -19,10 +19,23 @@
     "properties": {
       "seconds": {
         "type": "number",
-        "title": "等待秒数",
+        "title": "预设等待秒数",
         "default": 1,
         "minimum": 0,
-        "maximum": 600
+        "maximum": 86400
+      },
+      "unit": {
+        "type": "string",
+        "title": "上游数值单位",
+        "enum": ["seconds", "milliseconds"],
+        "default": "seconds"
+      },
+      "max_seconds": {
+        "type": "number",
+        "title": "最大等待阈值（秒）",
+        "default": 3600,
+        "minimum": 1,
+        "maximum": 86400
       }
     },
     "required": ["seconds"]

@@ -1,7 +1,7 @@
 /* 面板：节点库、模板库、属性检查器、运行历史、日志、设置与弹窗。 */
 
 import { api } from './api.js';
-import { collectImagePreviews, imageThumb, imageThumbSrc, isImagePath, isPreviewablePath } from './image.js';
+import { collectImagePreviews, imageThumb, imageThumbSrc } from './image.js';
 import {
   CATEGORIES,
   FUNNEL_LIMIT,
@@ -978,12 +978,59 @@ export class Panels {
     });
     wrap.append(inputFile, choose, note);
     const path = String(node.params?.path || '');
-    if (isImagePath(path) && isPreviewablePath(path)) {
-      const preview = el('div', 'image-preview-box');
-      preview.appendChild(imageThumb(path, path.split('/').pop() || path));
-      wrap.appendChild(preview);
-    }
+    if (path) wrap.appendChild(this.buildFilePreview(path));
     return wrap;
+  }
+
+  /** 文件卡：先出骨架，再按文件大小/类型决定缩略图或通用图标。 */
+  buildFilePreview(path) {
+    const box = el('div', 'image-preview-box');
+    const card = el('div', 'file-card loading');
+    const thumb = el('div', 'file-card-thumb');
+    const badge = el('span', 'file-card-ext', 'FILE');
+    thumb.appendChild(badge);
+    const copy = el('div', 'file-card-copy');
+    const name = el('div', 'file-card-name', path.split(/[\\/]/).pop() || path);
+    const meta = el('div', 'file-card-meta', '读取文件信息…');
+    copy.append(name, meta);
+    const actions = el('div', 'file-card-actions');
+    card.append(thumb, copy, actions);
+    box.appendChild(card);
+
+    const open = button('打开', 'btn small subtle', async (event) => {
+      event.stopPropagation();
+      open.disabled = true;
+      try {
+        await api.openFile(path);
+        this.toast('已交给系统默认程序打开', 'success');
+      } catch (error) {
+        this.toast(error.message || '打开文件失败', 'error');
+      } finally {
+        open.disabled = false;
+      }
+    });
+    open.title = '用系统默认程序打开';
+
+    api.fileInfo(path).then((info) => {
+      card.classList.remove('loading');
+      badge.textContent = (info.suffix || '.file').replace('.', '').slice(0, 5).toUpperCase() || 'FILE';
+      meta.textContent = `${formatBytes(info.size)} · ${info.mime || '未知类型'}`;
+      name.textContent = info.name || name.textContent;
+      const limit = Number(info.preview_limit) || 50 * 1024 * 1024;
+      const canThumb = info.is_image && info.is_previewable && info.size <= limit;
+      if (canThumb) {
+        card.classList.add('has-thumb');
+        thumb.replaceChildren(imageThumb(info.relative_path || path, info.name || name.textContent, { tiny: true }));
+      }
+      actions.appendChild(open);
+    }).catch((error) => {
+      card.classList.remove('loading');
+      card.classList.add('missing');
+      badge.textContent = '?';
+      meta.textContent = error.message || '文件不存在或无法读取';
+      actions.appendChild(open);
+    });
+    return box;
   }
 
   createControl(node, key, spec, isRequired) {

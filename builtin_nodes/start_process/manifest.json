@@ -1,0 +1,27 @@
+{
+  "id": "start_process",
+  "name": "开启进程",
+  "description": "按绝对路径启动本地程序，可附加启动参数与工作目录；支持等待退出。",
+  "category": "工具",
+  "icon": "▶",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "StartProcessNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "process", "type": "dict", "label": "进程"},
+    {"name": "pid", "type": "number", "label": "PID"},
+    {"name": "ok", "type": "boolean", "label": "成功"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "path": {"type": "string", "title": "程序绝对路径", "default": ""},
+      "arguments": {"type": "string", "title": "启动参数", "default": ""},
+      "working_dir": {"type": "string", "title": "工作目录（绝对路径）", "default": ""},
+      "wait": {"type": "boolean", "title": "等待进程退出", "default": false},
+      "timeout": {"type": "number", "title": "等待超时（秒）", "default": 30, "minimum": 1, "maximum": 3600}
+    },
+    "required": ["path"]
+  }
+}

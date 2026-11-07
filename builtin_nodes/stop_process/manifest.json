@@ -1,0 +1,31 @@
+{
+  "id": "stop_process",
+  "name": "结束进程",
+  "description": "按 PID、进程名或绝对路径结束进程；支持优雅关闭与强制结束进程树，内置系统进程黑名单。",
+  "category": "工具",
+  "icon": "■",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "StopProcessNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "PID / 进程"}],
+  "output_ports": [
+    {"name": "stopped", "type": "array", "label": "已结束"},
+    {"name": "remaining", "type": "array", "label": "仍在运行"},
+    {"name": "ok", "type": "boolean", "label": "成功"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "target": {"type": "string", "title": "PID / 进程名 / 绝对路径", "default": ""},
+      "mode": {
+        "type": "string",
+        "title": "结束方式",
+        "enum": ["graceful", "force"],
+        "default": "graceful"
+      },
+      "timeout": {"type": "number", "title": "优雅关闭等待（秒）", "default": 5, "minimum": 1, "maximum": 120},
+      "tree": {"type": "boolean", "title": "同时结束子进程（强制模式）", "default": true}
+    },
+    "required": ["target"]
+  }
+}

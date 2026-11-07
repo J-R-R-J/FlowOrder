@@ -3,7 +3,7 @@
 import { api, WSClient } from './api.js';
 import { Canvas } from './canvas.js';
 import { downloadJSON, normalizeTemplate, safeFileStem, validateLocal } from './model.js';
-import { RunsPage, TemplatesPage } from './pages.js';
+import { NodeLibraryPage, RunsPage, TemplatesPage } from './pages.js';
 import { Panels } from './panels.js';
 import { SettingsView } from './settings.js';
 import { Store } from './store.js';
@@ -15,6 +15,7 @@ let panels = null;
 let settingsView = null;
 let templatesPage = null;
 let runsPage = null;
+let nodeLibrary = null;
 let ws = null;
 let lastRunStatus = '';
 let lastConnection = '';
@@ -71,6 +72,18 @@ async function boot() {
     onCancel: cancelRun,
     onRefresh: refreshRuns,
   });
+  nodeLibrary = new NodeLibraryPage(store, {
+    notify,
+    onRefresh: reloadPlugins,
+    onAdd: (type) => {
+      showView('workflow');
+      requestAnimationFrame(() => {
+        addNodeAtCenter(type);
+        const name = store.manifestFor(type).name || type;
+        notify(`已加入画布：${name}`, 'success');
+      });
+    },
+  });
 
   bindToolbar();
   bindNavigation();
@@ -97,7 +110,7 @@ async function boot() {
   }
   updateRunButtons();
   const initial = (location.hash || '').replace('#', '');
-  if (['templates', 'runs', 'settings'].includes(initial)) showView(initial);
+  if (['nodes', 'templates', 'runs', 'settings'].includes(initial)) showView(initial);
 }
 
 function bindNavigation() {
@@ -109,18 +122,18 @@ function bindNavigation() {
   document.getElementById('btn-settings')?.addEventListener('click', () => openSettings());
   window.addEventListener('hashchange', () => {
     const view = (location.hash || '').replace('#', '');
-    if (['workflow', 'templates', 'runs', 'settings'].includes(view) && view !== currentView) {
+    if (['workflow', 'nodes', 'templates', 'runs', 'settings'].includes(view) && view !== currentView) {
       showView(view, { updateHash: false });
     }
   });
 }
 
 function showView(name, { updateHash = true } = {}) {
-  if (!['workflow', 'templates', 'runs', 'settings'].includes(name)) return;
+  if (!['workflow', 'nodes', 'templates', 'runs', 'settings'].includes(name)) return;
   const previous = currentView;
   currentView = name;
   document.getElementById('app').dataset.view = name;
-  for (const view of ['workflow', 'templates', 'runs', 'settings']) {
+  for (const view of ['workflow', 'nodes', 'templates', 'runs', 'settings']) {
     document.getElementById(`view-${view}`)?.classList.toggle('hidden', view !== name);
   }
   for (const item of document.querySelectorAll('.main-nav [data-view]')) {
@@ -132,6 +145,7 @@ function showView(name, { updateHash = true } = {}) {
   }
   // 重复点击当前导航不应重建页面，否则设置页里已输入但未保存的内容会被清空。
   if (previous === name) return;
+  if (name === 'nodes') nodeLibrary?.render();
   if (name === 'templates') templatesPage?.render();
   if (name === 'runs') runsPage?.render();
   if (name === 'settings') settingsView?.show();

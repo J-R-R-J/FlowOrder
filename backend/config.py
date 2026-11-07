@@ -95,6 +95,9 @@ class AgentConfig(BaseModel):
     default_model: str = ""
     default_reasoning: Literal["auto", "minimal", "low", "medium", "high"] = "auto"
     max_output_tokens: int = Field(default=4096, ge=64, le=65536)
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_router_model: str = ""
+    router_timeout: float = Field(default=8.0, ge=1.0, le=120.0)
 
 
 class AppConfig(BaseModel):
