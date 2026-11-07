@@ -81,6 +81,7 @@ export const api = {
     request('/api/files/upload', { method: 'POST', body: { filename, data: base64 } }),
   fileInfo: (path) => request(`/api/files/info?path=${encodeURIComponent(path)}`),
   openFile: (path) => request('/api/files/open', { method: 'POST', body: { path } }),
+  openUrl: (url) => request('/api/open-url', { method: 'POST', body: { url } }),
   automation: () => request('/api/automation'),
   checkAutomation: () => request('/api/automation/check', { method: 'POST' }),
   network: () => request('/api/network'),

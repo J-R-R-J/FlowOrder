@@ -84,6 +84,23 @@ class PluginRecord:
         }
 
 
+def _read_guide(plugin_dir: Path, manifest: dict[str, Any]) -> str:
+    """读取节点指南：manifest.guide 与同目录 guide.md 可以叠加。"""
+    parts: list[str] = []
+    inline = str(manifest.get("guide") or "").strip()
+    if inline:
+        parts.append(inline)
+    path = plugin_dir / "guide.md"
+    try:
+        if path.is_file() and path.stat().st_size <= 256 * 1024:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            if text:
+                parts.append(text)
+    except OSError as exc:
+        log.warning("读取节点指南失败 %s：%s", path, exc)
+    return "\n\n".join(parts)
+
+
 def _version_tuple(text: str) -> tuple[int, ...]:
     parts: list[int] = []
     for chunk in str(text).split("."):
@@ -282,8 +299,9 @@ class PluginLoader:
                 cls.category = str(manifest["category"])
             if manifest.get("icon"):
                 cls.icon = str(manifest["icon"])
-            if manifest.get("guide"):
-                cls.guide = str(manifest["guide"])
+            guide_text = _read_guide(plugin_dir, manifest)
+            if guide_text:
+                cls.guide = guide_text
             if isinstance(manifest.get("params_schema"), dict):
                 cls.params_schema = manifest["params_schema"]
             if "input_ports" in manifest:

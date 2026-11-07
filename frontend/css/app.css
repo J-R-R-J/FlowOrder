@@ -453,6 +453,30 @@ a { color: var(--blue); text-underline-offset: 2px; }
 .node-guide-badge { padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-4); font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.08em; }
 .node-guide-desc { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.75; }
 .node-guide-custom { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.8; white-space: pre-wrap; }
+.guide-markdown { color: var(--text-2); font-size: 12.5px; line-height: 1.8; }
+.guide-markdown > :first-child { margin-top: 0; }
+.guide-markdown h1, .guide-markdown h2, .guide-markdown h3, .guide-markdown h4 { color: var(--text); font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; margin: 20px 0 8px; }
+.guide-markdown h1 { font-size: 18px; }
+.guide-markdown h2 { font-size: 15px; }
+.guide-markdown h3 { font-size: 13px; }
+.guide-markdown h4 { font-size: 12px; }
+.guide-markdown p { margin: 0 0 10px; }
+.guide-markdown ul, .guide-markdown ol { margin: 0 0 12px; padding-left: 20px; }
+.guide-markdown li { margin: 4px 0; }
+.guide-markdown code { padding: 1px 5px; border: 1px solid var(--border-soft); border-radius: 4px; background: rgba(255, 255, 255, 0.055); color: var(--text); font-family: var(--mono); font-size: 11px; }
+.guide-markdown pre { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: #06060a; overflow: auto; }
+.guide-markdown pre code { padding: 0; border: 0; background: none; color: var(--log-text); font-size: 10.5px; line-height: 1.7; }
+.guide-markdown a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.guide-markdown a:hover { color: #6cb8ff; }
+.guide-markdown table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 11.5px; }
+.guide-markdown th, .guide-markdown td { padding: 7px 9px; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; }
+.guide-markdown th { color: var(--text-4); font-family: var(--mono); font-size: 9px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; }
+.guide-markdown tr:last-child td { border-bottom: 0; }
+.guide-markdown blockquote { margin: 10px 0 14px; padding: 9px 12px; border-left: 2px solid var(--border-strong); background: rgba(255, 255, 255, 0.025); color: var(--text-3); }
+.guide-markdown blockquote p { margin: 0; }
+.guide-markdown hr { border: 0; border-top: 1px solid var(--border-soft); margin: 18px 0; }
+[data-theme="light"] .guide-markdown code { background: rgba(0, 0, 0, 0.05); }
+[data-theme="light"] .guide-markdown blockquote { background: rgba(0, 0, 0, 0.025); }
 .node-guide-section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-soft); }
 .node-guide-section h3 { margin: 0 0 10px; color: var(--text-4); font-family: var(--mono); font-size: 9px; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; }
 .node-guide-steps { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 12px; line-height: 1.85; }

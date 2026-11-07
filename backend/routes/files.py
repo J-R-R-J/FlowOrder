@@ -6,6 +6,8 @@ import mimetypes
 import os
 import subprocess
 import sys
+import webbrowser
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -28,6 +30,12 @@ class OpenRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     path: str = Field(min_length=1, max_length=4096)
+
+
+class OpenUrlRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    url: str = Field(min_length=1, max_length=2048)
 
 
 def build_router(ctx: AppContext) -> APIRouter:
@@ -125,5 +133,17 @@ def build_router(ctx: AppContext) -> APIRouter:
         except Exception as exc:  # os.startfile 可能抛出 Windows 错误
             raise HTTPException(status_code=400, detail=f"打开文件失败：{exc}") from exc
         return {"ok": True, "path": str(target)}
+
+    @router.post("/api/open-url")
+    def open_url(payload: OpenUrlRequest = Body(...)) -> dict:
+        """只允许 http/https 链接交给系统浏览器，避免出现协议注入。"""
+        parsed = urlparse(payload.url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise HTTPException(status_code=400, detail="只允许打开 http/https 链接")
+        try:
+            webbrowser.open(payload.url)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"打开链接失败：{exc}") from exc
+        return {"ok": True, "url": payload.url}
 
     return router

@@ -2,6 +2,7 @@
 
 import { api } from './api.js';
 import { collectImagePreviews, imageThumb, imageThumbSrc } from './image.js';
+import { renderMarkdown } from './markdown.js';
 import {
   CATEGORIES,
   FUNNEL_LIMIT,
@@ -1837,8 +1838,10 @@ export class Panels {
     body.appendChild(el('p', 'node-guide-desc', manifest.description || '这个节点还没有填写描述。'));
     if (manifest.guide && String(manifest.guide).trim()) {
       const guideSection = el('section', 'node-guide-section');
-      guideSection.appendChild(el('h3', '', '节点说明'));
-      guideSection.appendChild(el('p', 'node-guide-custom', String(manifest.guide).trim()));
+      guideSection.appendChild(el('h3', '', '详细指南'));
+      const markdown = el('div', 'guide-markdown');
+      markdown.innerHTML = renderMarkdown(String(manifest.guide));
+      guideSection.appendChild(markdown);
       body.appendChild(guideSection);
     }
     if (manifest.missing || manifest.error) {
@@ -1933,6 +1936,29 @@ export class Panels {
       }
       paramsBlock.appendChild(table);
     }
+
+    body.addEventListener('click', (event) => {
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!link) return;
+      const href = link.getAttribute('href') || '';
+      if (href.startsWith('#')) {
+        event.preventDefault();
+        body.querySelector(href)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        return;
+      }
+      if (/^https?:\/\//i.test(href)) {
+        event.preventDefault();
+        api.openUrl(href).catch((error) => this.toast(error.message || '打开链接失败', 'error'));
+        return;
+      }
+      if (href.startsWith('mailto:')) {
+        event.preventDefault();
+        window.location.href = href;
+        return;
+      }
+      event.preventDefault();
+      this.toast('指南里的相对链接无法直接打开，请使用 http(s) 链接。', 'warning');
+    });
 
     const close = button('关闭', 'btn', () => modal.close());
     const modal = this.showModal({
