@@ -302,6 +302,9 @@ class PluginLoader:
             guide_text = _read_guide(plugin_dir, manifest)
             if guide_text:
                 cls.guide = guide_text
+            card = manifest.get("card")
+            if isinstance(card, dict):
+                cls.card = card
             if isinstance(manifest.get("params_schema"), dict):
                 cls.params_schema = manifest["params_schema"]
             if "input_ports" in manifest:
@@ -330,6 +333,10 @@ class PluginLoader:
     def _import_module(self, module_name: str, entry_path: Path) -> ModuleType:
         for key in [key for key in sys.modules if key == module_name or key.startswith(module_name + ".")]:
             sys.modules.pop(key, None)
+        # 插件目录加入 sys.path，允许 main.py 导入同目录的辅助模块。
+        plugin_dir = str(entry_path.parent)
+        if plugin_dir not in sys.path:
+            sys.path.append(plugin_dir)
         spec = importlib.util.spec_from_file_location(module_name, entry_path)
         if spec is None or spec.loader is None:
             raise ImportError(f"无法为 {entry_path} 创建模块规格")
@@ -378,6 +385,22 @@ class PluginLoader:
                 if key == old_module or key.startswith(old_module + ".")
             ]:
                 sys.modules.pop(key, None)
+        # 插件目录里的辅助模块也要一起卸载，否则热重载后仍是旧代码。
+        try:
+            base = Path(path).resolve()
+        except OSError:
+            base = None
+        if base is not None:
+            for name, module in list(sys.modules.items()):
+                file_name = getattr(module, "__file__", None)
+                if not file_name:
+                    continue
+                try:
+                    Path(file_name).resolve().relative_to(base)
+                except (OSError, ValueError):
+                    continue
+                sys.modules.pop(name, None)
+        importlib.invalidate_caches()
         new_record = self._load_plugin(path, source)
         if not new_record.loaded:
             return {"ok": False, "error": new_record.error, "id": plugin_id}

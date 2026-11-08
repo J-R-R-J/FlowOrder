@@ -85,6 +85,11 @@ def _build_context(config, paths, version: str):
     secrets.load_into_env(provider_env_mapping())
 
     registry = NodeRegistry()
+    # 用户插件的第三方依赖：pip install --target <数据目录>/plugin_libs
+    plugin_libs = paths.plugin_libs_dir
+    plugin_libs.mkdir(parents=True, exist_ok=True)
+    if str(plugin_libs) not in sys.path:
+        sys.path.insert(0, str(plugin_libs))
     loader = PluginLoader(registry, builtin_nodes_dir(), paths.nodes_dir)
     loaded = loader.load_all()
     logging.getLogger("floworder").info(

@@ -1,5 +1,6 @@
 /* 画布：节点渲染、拖动、连线、缩放平移、小地图与自动布局。 */
 
+import { clearCardCache, hasCustomCard, mountNodeCard } from './nodecard.js';
 import {
   FUNNEL_LIMIT,
   NODE_H,
@@ -69,6 +70,11 @@ export class Canvas {
     this.store.on('template', () => {
       this.pendingFit = true;
     });
+    this.store.on('manifests', () => {
+      // 插件热重载后卡片资源可能变化，清缓存并重新挂载。
+      clearCardCache();
+      this.renderGraph();
+    });
     this.store.on('view', () => this.renderView());
     this.store.on('selection', () => this.renderSelection());
     this.store.on('run', () => this.renderRun());
@@ -131,30 +137,42 @@ export class Canvas {
     head.append(icon, copy, dot);
     element.appendChild(head);
 
-    const desc = makeElement('div', 'node-desc', truncate(manifest.description || '尚无描述', 72));
-    element.appendChild(desc);
-
-    if (manifest.id === 'funnel') {
-      element.appendChild(this.buildFunnelBody(node));
+    if (hasCustomCard(manifest)) {
+      const cardHost = makeElement('div', 'node-custom-card');
+      element.appendChild(cardHost);
+      mountNodeCard(cardHost, {
+        node,
+        manifest,
+        store: this.store,
+        canvas: this,
+        notify: this.notify,
+      });
     } else {
-      const fields = cardFields(manifest, node);
-      if (fields.length) {
-        const fieldList = makeElement('div', 'node-fields');
-        for (const field of fields) {
-          const row = makeElement('div', 'node-field');
-          const label = makeElement('span', 'node-field-label', field.label);
-          const value = makeElement('span', 'node-field-value', field.value);
-          value.title = `${field.label}：${field.value}`;
-          row.append(label, value);
-          fieldList.appendChild(row);
-        }
-        element.appendChild(fieldList);
+      const desc = makeElement('div', 'node-desc', truncate(manifest.description || '尚无描述', 72));
+      element.appendChild(desc);
+
+      if (manifest.id === 'funnel') {
+        element.appendChild(this.buildFunnelBody(node));
       } else {
-        const meta = makeElement('div', 'node-meta');
-        const chip = makeElement('span', 'node-chip', nodeSummary(manifest, node));
-        chip.title = chip.textContent;
-        meta.appendChild(chip);
-        element.appendChild(meta);
+        const fields = cardFields(manifest, node);
+        if (fields.length) {
+          const fieldList = makeElement('div', 'node-fields');
+          for (const field of fields) {
+            const row = makeElement('div', 'node-field');
+            const label = makeElement('span', 'node-field-label', field.label);
+            const value = makeElement('span', 'node-field-value', field.value);
+            value.title = `${field.label}：${field.value}`;
+            row.append(label, value);
+            fieldList.appendChild(row);
+          }
+          element.appendChild(fieldList);
+        } else {
+          const meta = makeElement('div', 'node-meta');
+          const chip = makeElement('span', 'node-chip', nodeSummary(manifest, node));
+          chip.title = chip.textContent;
+          meta.appendChild(chip);
+          element.appendChild(meta);
+        }
       }
     }
 

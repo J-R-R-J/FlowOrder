@@ -49,7 +49,7 @@ Windows 10/11 需要 **WebView2 Runtime**（Win10 1803+ 通常已内置；Edge �
 
 ## 3. 节点
 
-当前内置 **33 个节点**，全部是 `builtin_nodes/<id>/manifest.json` + `main.py` 的独立插件；也可以按同样结构在数据目录 `nodes/` 下添加用户节点。
+当前内置 **37 个节点**，全部是 `builtin_nodes/<id>/manifest.json` + `main.py` 的独立插件；也可以按同样结构在数据目录 `nodes/` 下添加用户节点。插件可带 `guide.md`（Markdown 使用指南）与 `card.html/css/js`（自定义节点卡片），格式见 [PLUGIN.md](PLUGIN.md)。
 
 ### 3.1 AI 与文件
 

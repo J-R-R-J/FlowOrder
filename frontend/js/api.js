@@ -43,6 +43,7 @@ export const api = {
   health: () => request('/api/health'),
   meta: () => request('/api/meta'),
   nodes: () => request('/api/nodes'),
+  nodeCard: (id) => request(`/api/nodes/${encodeURIComponent(id)}/card`),
   plugins: () => request('/api/plugins'),
   reloadPlugin: (id) => request(`/api/plugins/${encodeURIComponent(id)}/reload`, { method: 'POST' }),
   templates: () => request('/api/templates'),

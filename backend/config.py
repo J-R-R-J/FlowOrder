@@ -133,6 +133,11 @@ class AppPaths:
         return self.root / "nodes"
 
     @property
+    def plugin_libs_dir(self) -> Path:
+        """用户插件的第三方依赖目录（pip --target 到这里）。"""
+        return self.root / "plugin_libs"
+
+    @property
     def templates_dir(self) -> Path:
         return self.root / "templates"
 
@@ -149,6 +154,7 @@ class AppPaths:
             self.root,
             self.config_path.parent,
             self.nodes_dir,
+            self.plugin_libs_dir,
             self.templates_dir,
             self.logs_dir,
             self.runs_dir,

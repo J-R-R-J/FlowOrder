@@ -233,6 +233,10 @@ export function portList(manifest, direction, node = null) {
 }
 
 export function nodeHeight(manifest, node) {
+  if (manifest?.card && typeof manifest.card === 'object') {
+    const height = Number(manifest.card.height);
+    return Math.max(140, Math.min(1200, Number.isFinite(height) && height > 0 ? height : 220));
+  }
   if (manifest?.id === 'funnel') {
     return Math.max(NODE_H, 118 + funnelEntries(node).length * 55);
   }
