@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import sys
 import traceback
 from dataclasses import dataclass, field
@@ -139,6 +140,26 @@ def _check_requires(requires: dict[str, Any]) -> tuple[bool, list[str]]:
     python_spec = requires.get("python")
     if python_spec and not _python_satisfied(str(python_spec)):
         missing.append(f"Python {python_spec}")
+    platform = requires.get("platform")
+    if platform:
+        wanted = platform if isinstance(platform, list) else [platform]
+        aliases = {"windows": "win32", "win": "win32", "win32": "win32"}
+        accepted = {aliases.get(str(item).lower(), str(item).lower()) for item in wanted}
+        if sys.platform not in accepted:
+            missing.append(f"platform:{sys.platform}（需要 {'/'.join(sorted(accepted))}）")
+    abi = requires.get("abi")
+    if abi:
+        wanted_abi = abi if isinstance(abi, list) else [abi]
+        current = {
+            str(getattr(sys.implementation, "cache_tag", "") or "").lower(),
+            f"cp{sys.version_info.major}{sys.version_info.minor}",
+        }
+        current.discard("")
+        accepted = {str(item).lower() for item in wanted_abi}
+        if not (accepted & current):
+            missing.append(
+                f"ABI:{'/'.join(sorted(accepted))}（当前 {sys.implementation.cache_tag}）"
+            )
     for package in requires.get("pip", []) or []:
         name = str(package).split(";")[0]
         for operator in (">=", "<=", "==", ">", "<", "!=", "~="):
@@ -188,6 +209,27 @@ class PluginLoader:
         self.user_dir = Path(user_dir)
         self.records: dict[str, PluginRecord] = {}
         self._failed: list[PluginRecord] = []
+        # os.add_dll_directory 返回的句柄必须一直持有，否则目录会立刻失效。
+        self._dll_handles: list[Any] = []
+        self._dll_dirs: set[str] = set()
+
+    def _add_dll_directory(self, path: Path) -> None:
+        """让插件自带 .pyd/.dll 的依赖能在 Windows 上被找到。"""
+        if os.name != "nt" or not hasattr(os, "add_dll_directory"):
+            return
+        try:
+            resolved = str(Path(path).resolve())
+        except OSError:
+            return
+        if resolved in self._dll_dirs or not Path(resolved).is_dir():
+            return
+        try:
+            handle = os.add_dll_directory(resolved)
+        except OSError as exc:
+            log.warning("无法加入 DLL 搜索目录 %s：%s", resolved, exc)
+            return
+        self._dll_dirs.add(resolved)
+        self._dll_handles.append(handle)
 
     # ---- 发现 -----------------------------------------------------
     def load_all(self) -> list[PluginRecord]:
@@ -258,6 +300,15 @@ class PluginLoader:
             manifest=manifest,
         )
 
+        # 插件自带 vendored 依赖：<插件目录>/lib 先于全局 plugin_libs 进入 sys.path。
+        # 这样插件作者可以直接把 cp313 的纯 Python/二进制包随插件分发，终端用户
+        # 不需要安装 Python，也不需要执行 pip。
+        lib_dir = plugin_dir / "lib"
+        if lib_dir.is_dir() and str(lib_dir) not in sys.path:
+            sys.path.insert(0, str(lib_dir))
+        self._add_dll_directory(plugin_dir)
+        self._add_dll_directory(lib_dir)
+
         ok, missing = _check_requires(manifest.get("requires") or {})
         if not ok:
             record.error = "依赖不满足，已禁用：" + "，".join(missing)
@@ -294,6 +345,7 @@ class PluginLoader:
                     f"类 type_name={getattr(cls, 'type_name', '')!r} 与 manifest id 不一致"
                 )
             cls.source = source
+            cls.plugin_dir = str(plugin_dir.resolve())
             cls.version = str(manifest.get("version") or getattr(cls, "version", "1.0.0"))
             if manifest.get("category"):
                 cls.category = str(manifest["category"])
@@ -411,6 +463,13 @@ class PluginLoader:
             key for key in sys.modules if key.startswith("floworder_plugin_")
         ]:
             sys.modules.pop(key, None)
+        for handle in self._dll_handles:
+            try:
+                handle.close()
+            except Exception:
+                pass
+        self._dll_handles.clear()
+        self._dll_dirs.clear()
 
     # ---- 查询 -----------------------------------------------------
     def describe(self) -> list[dict[str, Any]]:

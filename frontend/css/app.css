@@ -371,6 +371,8 @@ a { color: var(--blue); text-underline-offset: 2px; }
   font-weight: 400;
 }
 .page-head p { margin: 0; color: var(--text-3); font-size: 13px; line-height: 1.7; max-width: 640px; }
+.page-note { margin-top: 6px !important; font-family: var(--mono); font-size: 10.5px !important; color: var(--text-4) !important; letter-spacing: 0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 640px; }
+.page-note.warn { color: var(--warning, #f5b84b) !important; }
 .page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding-top: 10px; }
 .eyebrow {
   display: block;
@@ -1085,6 +1087,8 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .file-card.missing { border-color: rgba(255, 32, 71, 0.24); }
 .file-card-thumb { width: 40px; height: 40px; flex: 0 0 auto; display: grid; place-items: center; }
 .file-card-ext { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 8px; background: rgba(255, 255, 255, 0.05); color: var(--text-3); font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.08em; }
+.file-card-icon { width: 32px; height: 32px; object-fit: contain; image-rendering: auto; }
+.file-card-ext[hidden], .file-card-icon[hidden] { display: none !important; }
 [data-theme="light"] .file-card-ext { background: rgba(0, 0, 0, 0.05); }
 .file-card-copy { min-width: 0; flex: 1; }
 .file-card-name { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

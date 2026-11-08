@@ -40,9 +40,32 @@ export class NodeLibraryPage {
     this.filterRoot = document.getElementById('node-category-filter');
     this.term = '';
     this.category = '全部';
+    this.runtimeEl = document.getElementById('node-runtime');
     this.bind();
     this.store.on('manifests', () => this.render());
+    this.store.on('runtime', () => this.renderRuntime());
+    this.store.on('plugins', () => this.renderRuntime());
+    this.renderRuntime();
     this.render();
+  }
+
+  renderRuntime() {
+    if (!this.runtimeEl) return;
+    const runtime = this.store.state.runtime || {};
+    const failures = (this.store.state.plugins || []).filter((item) => item.loaded === false);
+    const parts = [];
+    if (runtime.python) {
+      parts.push(`Python ${runtime.python}`);
+      parts.push(runtime.frozen ? '打包版' : '源码版');
+    }
+    if (runtime.abi) parts.push(runtime.abi);
+    if (runtime.plugin_libs) parts.push(`依赖目录 ${runtime.plugin_libs}`);
+    if (failures.length) parts.push(`${failures.length} 个插件未加载`);
+    this.runtimeEl.textContent = parts.join(' · ');
+    this.runtimeEl.title = failures.length
+      ? failures.map((item) => `${item.id}：${item.error || '加载失败'}`).join('\n')
+      : '插件运行时信息';
+    this.runtimeEl.classList.toggle('warn', failures.length > 0);
   }
 
   bind() {

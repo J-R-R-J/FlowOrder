@@ -953,6 +953,11 @@ export class Panels {
       const file = inputFile.files?.[0];
       inputFile.value = '';
       if (!file) return;
+      const maxMb = Number(this.store.state.config?.storage?.max_upload_mb) || 25;
+      if (file.size > maxMb * 1024 * 1024) {
+        this.toast(`文件 ${(file.size / 1024 / 1024).toFixed(1)} MB，超过上传上限 ${maxMb} MB`, 'error');
+        return;
+      }
       choose.disabled = true;
       choose.textContent = '上传中…';
       try {
@@ -983,13 +988,17 @@ export class Panels {
     return wrap;
   }
 
-  /** 文件卡：先出骨架，再按文件大小/类型决定缩略图或通用图标。 */
+  /** 文件卡：先出骨架，再按文件大小/类型决定缩略图或默认应用图标。 */
   buildFilePreview(path) {
     const box = el('div', 'image-preview-box');
     const card = el('div', 'file-card loading');
     const thumb = el('div', 'file-card-thumb');
     const badge = el('span', 'file-card-ext', 'FILE');
-    thumb.appendChild(badge);
+    const icon = el('img', 'file-card-icon');
+    icon.hidden = true;
+    icon.alt = '';
+    icon.draggable = false;
+    thumb.append(badge, icon);
     const copy = el('div', 'file-card-copy');
     const name = el('div', 'file-card-name', path.split(/[\\/]/).pop() || path);
     const meta = el('div', 'file-card-meta', '读取文件信息…');
@@ -1000,6 +1009,11 @@ export class Panels {
 
     const open = button('打开', 'btn small subtle', async (event) => {
       event.stopPropagation();
+      await openFile();
+    });
+    open.title = '用系统默认程序打开';
+
+    const openFile = async () => {
       open.disabled = true;
       try {
         await api.openFile(path);
@@ -1009,20 +1023,37 @@ export class Panels {
       } finally {
         open.disabled = false;
       }
+    };
+    card.title = '点击用系统默认程序打开';
+    card.addEventListener('click', (event) => {
+      if (event.target.closest('button, a')) return;
+      if (card.classList.contains('missing') || card.classList.contains('loading')) return;
+      openFile();
     });
-    open.title = '用系统默认程序打开';
 
     api.fileInfo(path).then((info) => {
       card.classList.remove('loading');
       badge.textContent = (info.suffix || '.file').replace('.', '').slice(0, 5).toUpperCase() || 'FILE';
-      meta.textContent = `${formatBytes(info.size)} · ${info.mime || '未知类型'}`;
+      const appName = String(info.default_app || '').trim();
+      meta.textContent = `${formatBytes(info.size)} · ${info.mime || '未知类型'}${appName ? ` · ${appName}` : ' · 未关联默认应用'}`;
       name.textContent = info.name || name.textContent;
       const limit = Number(info.preview_limit) || 50 * 1024 * 1024;
       const canThumb = info.is_image && info.is_previewable && info.size <= limit;
       if (canThumb) {
         card.classList.add('has-thumb');
         thumb.replaceChildren(imageThumb(info.relative_path || path, info.name || name.textContent, { tiny: true }));
+      } else if (info.icon_url) {
+        // 普通文件显示默认应用图标；读取失败时保留扩展名徽标。
+        icon.src = info.icon_url;
+        icon.alt = appName || '默认应用图标';
+        icon.hidden = false;
+        badge.hidden = true;
+        icon.addEventListener('error', () => {
+          icon.hidden = true;
+          badge.hidden = false;
+        }, { once: true });
       }
+      if (appName) open.title = `用 ${appName} 打开`;
       actions.appendChild(open);
     }).catch((error) => {
       card.classList.remove('loading');

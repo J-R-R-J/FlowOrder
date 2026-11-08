@@ -7,13 +7,15 @@ import os
 import subprocess
 import sys
 import webbrowser
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Body, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..context import AppContext
+from ..file_shell import describe as describe_default_app
+from ..file_shell import icon_png
 from ..files import FileError, download_target, recent_files, resolve_input, save_upload
 
 MAX_PREVIEW_BYTES = 50 * 1024 * 1024
@@ -101,6 +103,7 @@ def build_router(ctx: AppContext) -> APIRouter:
             relative = target.relative_to(ctx.paths.root).as_posix()
         except ValueError:
             relative = ""
+        app = describe_default_app(target)
         return {
             "name": target.name,
             "path": str(path),
@@ -112,7 +115,25 @@ def build_router(ctx: AppContext) -> APIRouter:
             "is_image": media_type.startswith("image/") and media_type != "image/svg+xml",
             "is_previewable": bool(relative.split("/", 1)[0] in {"uploads", "outputs"}),
             "preview_limit": MAX_PREVIEW_BYTES,
+            **app,
+            "icon_url": f"/api/files/icon?path={quote(str(path))}",
         }
+
+    @router.get("/api/files/icon")
+    def file_icon(path: str = Query(..., min_length=1, max_length=4096)) -> Response:
+        """默认应用/文件类型图标；读取失败返回 404，前端会退回扩展名徽标。"""
+        try:
+            target = resolve_input(ctx.paths, path)
+        except (FileError, OSError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        data = icon_png(str(target))
+        if not data:
+            raise HTTPException(status_code=404, detail="无法读取文件图标")
+        return Response(
+            data,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
 
     @router.post("/api/files/open")
     def open_file(payload: OpenRequest = Body(...)) -> dict:

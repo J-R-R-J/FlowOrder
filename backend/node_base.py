@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, ClassVar
 
 REGISTRY: dict[str, type["BaseNode"]] = {}
@@ -98,6 +99,9 @@ class BaseNode:
     }
     requires: ClassVar[dict[str, Any]] = {}
     source: ClassVar[str] = "builtin"
+    # 插件安装目录；加载器会在导入后写入，节点可以用它定位自带的
+    # .bat/.ps1/.dll/模板/数据文件等。内置节点为空字符串。
+    plugin_dir: ClassVar[str] = ""
     # 广播接收端没有输入边，但仍要等待发送端；执行器会为这类节点
     # 预留额外工作线程，避免接收端把线程池占满导致发送端无法启动。
     deferred_start: ClassVar[bool] = False
@@ -130,6 +134,23 @@ class BaseNode:
     def teardown(self) -> None:
         """显式卸载入口；热重载与实例销毁时调用。"""
         self.on_close()
+
+    @classmethod
+    def plugin_file(cls, *parts: str) -> Path:
+        """定位插件自带文件，例如 ``self.plugin_file("tools", "run.bat")``。
+
+        路径始终限制在插件目录内；越界会抛 ``ValueError``，避免节点参数
+        拼出 ``../..`` 读到应用其他文件。
+        """
+        if not cls.plugin_dir:
+            raise ValueError(f"{cls.__name__} 没有插件目录（内置节点）")
+        base = Path(cls.plugin_dir).resolve()
+        target = base.joinpath(*[str(part) for part in parts]).resolve()
+        try:
+            target.relative_to(base)
+        except ValueError as exc:
+            raise ValueError(f"插件文件路径越界：{target}") from exc
+        return target
 
     # ---- 元数据 ---------------------------------------------------
     @classmethod

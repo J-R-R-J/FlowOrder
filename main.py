@@ -99,7 +99,7 @@ def _build_context(config, paths, version: str):
     )
     for record in loader.failures():
         logging.getLogger("floworder").warning(
-            "插件不可用 %s：%s", record.id, record.error
+            "插件不可用 %s：%s", record.get("id", "?"), record.get("error", "")
         )
 
     manager = ConnectionManager()

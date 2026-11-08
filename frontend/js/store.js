@@ -25,6 +25,7 @@ export class Store {
       manifests: [],
       manifestById: new Map(),
       plugins: [],
+      runtime: null,
       templates: [],
       template: { id: null, name: '未命名流程', description: '', variables: {} },
       nodes: [],
@@ -96,6 +97,11 @@ export class Store {
   setPlugins(plugins) {
     this.state.plugins = Array.isArray(plugins) ? plugins : [];
     this.emit('plugins', this.state.plugins);
+  }
+
+  setRuntime(runtime) {
+    this.state.runtime = runtime && typeof runtime === 'object' ? runtime : null;
+    this.emit('runtime', this.state.runtime);
   }
 
   setTemplates(templates) {

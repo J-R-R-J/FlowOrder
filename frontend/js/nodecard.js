@@ -66,6 +66,92 @@ function createHelper() {
   return { h };
 }
 
+/** 把插件相对资源路径转成受控的 HTTP 地址；目录始终限制在插件目录内。 */
+export function nodeAssetUrl(nodeId, assetPath = '') {
+  const [rawPath, ...suffixParts] = String(assetPath || '').split(/([?#].*)/);
+  const clean = rawPath
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((part) => part && part !== '.')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+  return `/api/nodes/${encodeURIComponent(nodeId)}/asset/${clean}${suffixParts.join('')}`;
+}
+
+function dirname(path) {
+  const text = String(path || '').replace(/\\/g, '/');
+  const index = text.lastIndexOf('/');
+  return index === -1 ? '' : text.slice(0, index);
+}
+
+function resolveRelative(base, reference) {
+  const text = String(reference || '').trim();
+  if (!text || /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#|data:)/i.test(text)) return '';
+  const [rawPath, ...suffixParts] = text.split(/([?#].*)/);
+  const merged = `${base ? `${base}/` : ''}${rawPath}`;
+  const parts = [];
+  for (const part of merged.replace(/\\/g, '/').split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  if (!parts.length) return '';
+  return { path: parts.join('/'), suffix: suffixParts.join('') };
+}
+
+function rewriteCss(css, nodeId, base) {
+  if (!css) return '';
+  return String(css)
+    .replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (whole, _quote, reference) => {
+      const resolved = resolveRelative(base, reference);
+      if (!resolved || typeof resolved === 'string') return whole;
+      return `url("${nodeAssetUrl(nodeId, resolved.path)}${resolved.suffix}")`;
+    })
+    .replace(/@import\s+(['"])([^'"]+)\1/gi, (whole, _quote, reference) => {
+      const resolved = resolveRelative(base, reference);
+      if (!resolved || typeof resolved === 'string') return whole;
+      return `@import url("${nodeAssetUrl(nodeId, resolved.path)}${resolved.suffix}")`;
+    });
+}
+
+function rewriteHtml(html, nodeId, base) {
+  if (!html) return '';
+  if (typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  for (const element of doc.body.querySelectorAll('[src], [href], [poster], [srcset]')) {
+    for (const attribute of ['src', 'href', 'poster']) {
+      if (!element.hasAttribute(attribute)) continue;
+      const resolved = resolveRelative(base, element.getAttribute(attribute));
+      if (resolved && typeof resolved !== 'string') {
+        element.setAttribute(attribute, `${nodeAssetUrl(nodeId, resolved.path)}${resolved.suffix}`);
+      }
+    }
+    if (element.hasAttribute('srcset')) {
+      const rewritten = element
+        .getAttribute('srcset')
+        .split(',')
+        .map((entry) => {
+          const [url, ...descriptor] = entry.trim().split(/\s+/);
+          const resolved = resolveRelative(base, url);
+          if (!resolved || typeof resolved === 'string') return entry.trim();
+          return [`${nodeAssetUrl(nodeId, resolved.path)}${resolved.suffix}`, ...descriptor].join(' ');
+        })
+        .join(', ');
+      element.setAttribute('srcset', rewritten);
+    }
+  }
+  for (const style of doc.body.querySelectorAll('style')) {
+    style.textContent = rewriteCss(style.textContent, nodeId, base);
+  }
+  for (const element of doc.body.querySelectorAll('[style*="url("]')) {
+    element.setAttribute('style', rewriteCss(element.getAttribute('style'), nodeId, base));
+  }
+  return doc.body.innerHTML;
+}
+
 export async function mountNodeCard(host, { node, manifest, store, canvas, notify } = {}) {
   if (!hasCustomCard(manifest)) return false;
   const shadow = host.attachShadow({ mode: 'open' });
@@ -74,10 +160,15 @@ export async function mountNodeCard(host, { node, manifest, store, canvas, notif
   container.className = 'plugin-card';
   shadow.append(style, container);
   host.dataset.cardState = 'loading';
+  const card = manifest.card || {};
+  const htmlBase = dirname(card.html);
+  const cssBase = dirname(card.css);
   try {
     const assets = await loadAssets(manifest);
-    style.textContent = `${BASE_CSS}\n${assets.files?.css || ''}`;
-    if (assets.files?.html) container.innerHTML = assets.files.html;
+    style.textContent = `${BASE_CSS}\n${rewriteCss(assets.files?.css || '', manifest.id, cssBase)}`;
+    if (assets.files?.html) {
+      container.innerHTML = rewriteHtml(assets.files.html, manifest.id, htmlBase);
+    }
     const module = await loadModule(manifest, assets);
     const render = module?.render || module?.default;
     if (typeof render === 'function') {
@@ -89,6 +180,8 @@ export async function mountNodeCard(host, { node, manifest, store, canvas, notif
         run,
         output: run?.nodeOutputs?.[node.id] ?? null,
         html: assets.files?.html || '',
+        asset: (name) => nodeAssetUrl(manifest.id, name),
+        assetBase: htmlBase,
         ...createHelper(),
         sourceForPort: (port) => {
           const edge = store?.state?.edges?.find(
@@ -101,7 +194,9 @@ export async function mountNodeCard(host, { node, manifest, store, canvas, notif
       };
       const result = await render(context);
       if (result instanceof Node) container.replaceChildren(result);
-      else if (typeof result === 'string') container.innerHTML = result;
+      else if (typeof result === 'string') {
+        container.innerHTML = rewriteHtml(result, manifest.id, htmlBase);
+      }
     }
     host.dataset.cardState = 'ready';
   } catch (error) {

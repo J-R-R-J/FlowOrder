@@ -66,11 +66,27 @@ DEFAULT_CODE = {
 def _python_command() -> str:
     if not getattr(sys, "frozen", False):
         return sys.executable
+    # 打包后可把 Windows embeddable Python 放到 FlowOrder.exe 同级的 runtime/
+    # 目录；这样用户即使没装 Python，Python 代码节点也能运行。插件节点本身
+    # 不依赖这里，插件自带 lib 仍会由主进程直接导入。
+    roots = [Path(sys.executable).resolve().parent]
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        roots.append(Path(meipass))
+    for root in roots:
+        for relative in ("runtime/python.exe", "python.exe"):
+            candidate = root / relative
+            if candidate.is_file():
+                return str(candidate)
     for name in ("python", "python3", "py"):
         found = shutil.which(name)
         if found:
             return found
-    raise RuntimeError("打包环境未找到 Python 解释器，无法运行 Python 代码节点")
+    raise RuntimeError(
+        "打包环境未找到 Python 解释器，无法运行 Python 代码节点。"
+        "请把 embeddable Python 放到 FlowOrder.exe 同级的 runtime/ 目录，"
+        "或安装 Python；插件节点加载不受影响。"
+    )
 
 
 def _powershell_command() -> list[str]:

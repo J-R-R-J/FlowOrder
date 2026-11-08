@@ -199,6 +199,7 @@ async function loadBootstrap() {
     store.setMeta(meta);
     store.setManifests(nodes.nodes || []);
     store.setPlugins(nodes.plugins || []);
+    store.setRuntime(nodes.runtime || null);
     store.setTemplates(templates.templates || []);
     store.setConfig(config.config);
     store.setRuns(runs.runs || []);
@@ -635,6 +636,7 @@ async function refreshNodes() {
     const response = await api.nodes();
     store.setManifests(response.nodes || []);
     store.setPlugins(response.plugins || []);
+    store.setRuntime(response.runtime || null);
   } catch (error) {
     notify(error.message || '刷新节点失败', 'error');
   }
