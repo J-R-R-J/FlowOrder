@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 import re
 import threading
 import time
@@ -85,6 +86,27 @@ def _interpolate(value: Any, variables: dict[str, Any]) -> Any:
     return value
 
 
+@dataclass
+class _RunPlan:
+    state: WorkflowRunState
+    ctx: RunContext
+    nodes: dict[str, dict[str, Any]]
+    preds: dict[str, list[str]]
+    succs: dict[str, list[str]]
+    pred_edges: dict[str, list[dict[str, Any]]]
+    statuses: dict[str, str]
+    pending: set[str]
+    scheduled: set[str]
+    ready: deque[str]
+    running: dict[Any, str]
+    failed_nodes: list[str]
+    active_ports: dict[str, set[str] | None]
+    active_edges: set[str]
+    sender_ids: set[str]
+    workers: int
+    pool: ThreadPoolExecutor
+
+
 class WorkflowExecutor:
     def __init__(
         self,
@@ -104,9 +126,46 @@ class WorkflowExecutor:
 
     # ------------------------------------------------------------------
     def execute(self, template: dict[str, Any], state: WorkflowRunState) -> dict[str, Any]:
+        plan, failure = self._prepare(template, state)
+        if failure is not None:
+            return failure
+        aborted = False
+        ctx = plan.ctx
+        try:
+            while plan.pending or plan.running:
+                if state.cancel_event.is_set():
+                    aborted = aborted or bool(plan.failed_nodes)
+                    break
+
+                self._propagate(plan)
+                self._submit(plan)
+                if not plan.running:
+                    if not plan.ready:
+                        break
+                    continue
+
+                aborted = self._collect(plan, timeout=0.2) or aborted
+                if state.cancel_event.is_set():
+                    aborted = aborted or bool(plan.failed_nodes)
+                    break
+
+            self._drain(plan)
+            return self._finish_run(plan, aborted)
+        except BaseException as exc:
+            log.exception("执行器异常")
+            return self._fail(state, f"{type(exc).__name__}: {exc}")
+        finally:
+            ctx.broadcast_bus.close_all()
+            plan.pool.shutdown(wait=False, cancel_futures=True)
+
+    def _prepare(
+        self, template: dict[str, Any], state: WorkflowRunState
+    ) -> tuple[_RunPlan | None, dict[str, Any] | None]:
         template, errors, warnings = validate_template(template, require_nodes=True)
         if errors or template is None:
-            return self._fail(state, "模板校验失败：" + "；".join(errors or ["未知错误"]))
+            return None, self._fail(
+                state, "模板校验失败：" + "；".join(errors or ["未知错误"])
+            )
 
         nodes = {node["id"]: node for node in template["nodes"]}
         state.node_states = {node_id: "idle" for node_id in nodes}
@@ -141,7 +200,7 @@ class WorkflowExecutor:
             if self.resolve(node["type"]) is None
         ]
         if unknown:
-            return self._fail(
+            return None, self._fail(
                 state,
                 "存在未注册的节点类型，无法执行：" + "，".join(unknown),
             )
@@ -170,23 +229,11 @@ class WorkflowExecutor:
             succs[edge["source"]].append(edge["target"])
             pred_edges[edge["target"]].append(edge)
 
-        statuses: dict[str, str] = {node_id: "idle" for node_id in nodes}
-        pending: set[str] = set(nodes)
-        scheduled: set[str] = set()
-        ready: deque[str] = deque()
-        running: dict[Any, str] = {}
-        failed_nodes: list[str] = []
-        # switch 等分支节点输出 ``_active_ports``，只激活命中的出边。
-        active_ports: dict[str, set[str] | None] = {}
-        active_edges: set[str] = set()
-        aborted = False
         sender_ids = {
             node_id
             for node_id, node in nodes.items()
             if getattr(self.resolve(node["type"]), "broadcast_sender", False)
         }
-        # 广播接收端会阻塞等待发送端；线程池上限按接收端数量增加，
-        # 避免接收端等待时饿死发送端。普通节点仍以 node_workers 为基准。
         base_workers = max(1, min(self.config.node_workers, len(nodes) or 1))
         deferred_count = sum(
             1
@@ -198,206 +245,197 @@ class WorkflowExecutor:
             max_workers=min(workers + 1, max(2, len(nodes) + 1)),
             thread_name_prefix=f"flow-{state.run_id[:6]}",
         )
+        return (
+            _RunPlan(
+                state=state,
+                ctx=ctx,
+                nodes=nodes,
+                preds=preds,
+                succs=succs,
+                pred_edges=pred_edges,
+                statuses={node_id: "idle" for node_id in nodes},
+                pending=set(nodes),
+                scheduled=set(),
+                ready=deque(),
+                running={},
+                failed_nodes=[],
+                active_ports={},
+                active_edges=set(),
+                sender_ids=sender_ids,
+                workers=workers,
+                pool=pool,
+            ),
+            None,
+        )
 
-        try:
-            while pending or running:
-                if state.cancel_event.is_set():
-                    aborted = aborted or bool(failed_nodes)
-                    break
-
-                # 1) 传播跳过，收集就绪节点
-                changed = True
-                terminal_states = {"success", "failed", "skipped", "cancelled"}
-                while changed:
-                    changed = False
-                    for node_id in list(pending):
-                        if node_id in scheduled:
-                            continue
-                        parent_states = [statuses[parent] for parent in preds[node_id]]
-                        if not parent_states:
-                            pending.discard(node_id)
-                            scheduled.add(node_id)
-                            ready.append(node_id)
-                            changed = True
-                        elif any(item not in terminal_states for item in parent_states):
-                            # 还有父节点在运行/排队，等它完成。
-                            continue
-                        elif any(item == "success" for item in parent_states):
-                            # 分支合并：只要求至少一条命中分支成功；
-                            # 被 _active_ports 跳过的兄弟分支不应拖累汇合节点。
-                            incoming = pred_edges[node_id]
-                            matched = []
-                            for edge in incoming:
-                                source_id = str(edge["source"])
-                                if statuses.get(source_id) != "success":
-                                    continue
-                                ports = active_ports.get(source_id)
-                                source_port = str(edge.get("source_port") or "")
-                                if ports is not None and source_port and source_port not in ports:
-                                    continue
-                                matched.append(edge)
-                            if incoming and not matched:
-                                pending.discard(node_id)
-                                statuses[node_id] = "skipped"
-                                state.node_states[node_id] = "skipped"
-                                ctx.emit_node(
-                                    node_id,
-                                    "skipped",
-                                    error="分支未命中，未执行",
-                                )
-                                changed = True
-                                continue
-                            for edge in matched:
-                                active_edges.add(str(edge.get("id") or f"{edge['source']}->{edge['target']}"))
-                            pending.discard(node_id)
-                            scheduled.add(node_id)
-                            ready.append(node_id)
-                            changed = True
-                        else:
-                            # 所有父节点都失败/跳过：下游没有可用输入。
-                            pending.discard(node_id)
-                            statuses[node_id] = "skipped"
-                            state.node_states[node_id] = "skipped"
-                            ctx.emit_node(
-                                node_id,
-                                "skipped",
-                                error="上游节点失败或跳过",
-                            )
-                            changed = True
-
-                # 2) 提交可运行节点
-                while ready and len(running) < workers:
-                    if state.cancel_event.is_set():
-                        break
-                    node_id = ready.popleft()
-                    if nodes[node_id].get("muted"):
-                        statuses[node_id] = "skipped"
-                        state.node_states[node_id] = "skipped"
-                        ctx.emit_node(node_id, "skipped", error="节点已静音")
-                        continue
-                    statuses[node_id] = "running"
-                    state.node_states[node_id] = "running"
-                    ctx.emit_node(node_id, "running")
-                    future = pool.submit(
-                        self._execute_node,
-                        nodes[node_id],
-                        self._build_inputs(node_id, pred_edges, ctx, active_edges),
-                        ctx,
-                    )
-                    running[future] = node_id
-
-                if not running:
-                    if not ready:
-                        break
+    def _propagate(self, plan: _RunPlan) -> None:
+        ctx, state = plan.ctx, plan.state
+        terminal_states = {"success", "failed", "skipped", "cancelled"}
+        changed = True
+        while changed:
+            changed = False
+            for node_id in list(plan.pending):
+                if node_id in plan.scheduled:
                     continue
-
-                # 3) 等待任意节点完成（带 0.2s 超时以便响应取消）
-                done, _ = wait(
-                    running.keys(),
-                    timeout=0.2,
-                    return_when=FIRST_COMPLETED,
-                )
-                for future in done:
-                    node_id = running.pop(future)
-                    ok, output, error, duration_ms = self._future_result(future)
-                    if ok:
-                        statuses[node_id] = "success"
-                        state.node_states[node_id] = "success"
-                        active_ports[node_id] = _active_ports_of(output)
-                        ctx.emit_node(
-                            node_id,
-                            "success",
-                            duration_ms=duration_ms,
-                            output=output,
+                parent_states = [plan.statuses[parent] for parent in plan.preds[node_id]]
+                if not parent_states:
+                    plan.pending.discard(node_id)
+                    plan.scheduled.add(node_id)
+                    plan.ready.append(node_id)
+                    changed = True
+                    continue
+                if any(item not in terminal_states for item in parent_states):
+                    continue
+                if any(item == "success" for item in parent_states):
+                    incoming = plan.pred_edges[node_id]
+                    matched = []
+                    for edge in incoming:
+                        source_id = str(edge["source"])
+                        if plan.statuses.get(source_id) != "success":
+                            continue
+                        ports = plan.active_ports.get(source_id)
+                        source_port = str(edge.get("source_port") or "")
+                        if ports is not None and source_port and source_port not in ports:
+                            continue
+                        matched.append(edge)
+                    if incoming and not matched:
+                        plan.pending.discard(node_id)
+                        plan.statuses[node_id] = "skipped"
+                        state.node_states[node_id] = "skipped"
+                        ctx.emit_node(node_id, "skipped", error="分支未命中，未执行")
+                        changed = True
+                        continue
+                    for edge in matched:
+                        plan.active_edges.add(
+                            str(edge.get("id") or f"{edge['source']}->{edge['target']}")
                         )
-                    else:
-                        statuses[node_id] = "failed"
-                        state.node_states[node_id] = "failed"
-                        failed_nodes.append(node_id)
-                        ctx.emit_node(
-                            node_id,
-                            "failed",
-                            duration_ms=duration_ms,
-                            error=error,
-                        )
-                        ctx.log(node_id, error or "节点执行失败", "error")
-                        if self.config.on_error == "abort":
-                            aborted = True
-                            state.cancel_event.set()
+                    plan.pending.discard(node_id)
+                    plan.scheduled.add(node_id)
+                    plan.ready.append(node_id)
+                    changed = True
+                    continue
+                plan.pending.discard(node_id)
+                plan.statuses[node_id] = "skipped"
+                state.node_states[node_id] = "skipped"
+                ctx.emit_node(node_id, "skipped", error="上游节点失败或跳过")
+                changed = True
 
-                # 所有发送端都已结束时，关闭频道，让仍等待的接收端立即收尾。
-                if sender_ids and all(
-                    statuses[sender_id] in terminal_states for sender_id in sender_ids
-                ):
-                    ctx.broadcast_bus.close_all()
-
-                if state.cancel_event.is_set():
-                    aborted = aborted or bool(failed_nodes)
-                    break
-
-            # 4) 收尾：给运行中的节点一个短暂宽限，然后标记取消
-            if running:
-                done, not_done = wait(running.keys(), timeout=1.0)
-                for future in done:
-                    node_id = running.pop(future)
-                    ok, output, error, duration_ms = self._future_result(future)
-                    if ok:
-                        statuses[node_id] = "success"
-                        state.node_states[node_id] = "success"
-                        active_ports[node_id] = _active_ports_of(output)
-                        ctx.emit_node(
-                            node_id, "success", duration_ms=duration_ms, output=output
-                        )
-                    else:
-                        statuses[node_id] = "failed"
-                        state.node_states[node_id] = "failed"
-                        ctx.emit_node(
-                            node_id, "failed", duration_ms=duration_ms, error=error
-                        )
-                for node_id in not_done:
-                    running.pop(node_id, None)
-                    statuses[node_id] = "cancelled"
-                    state.node_states[node_id] = "cancelled"
-                    ctx.emit_node(node_id, "cancelled", error="运行已取消")
-
-            for node_id in pending:
-                statuses[node_id] = "cancelled" if state.cancel_event.is_set() else "skipped"
-                state.node_states[node_id] = statuses[node_id]
-                ctx.emit_node(
-                    node_id,
-                    statuses[node_id],
-                    error="运行已取消" if statuses[node_id] == "cancelled" else "未执行",
-                )
-            pending.clear()
-
-            leaves = [node_id for node_id in nodes if not succs[node_id]]
-            result = {
-                node_id: ctx.node_outputs.get(node_id)
-                for node_id in leaves
-                if node_id in ctx.node_outputs
-            }
-            state.result = json_safe(result, max_str=8000)
-
+    def _submit(self, plan: _RunPlan) -> None:
+        ctx, state = plan.ctx, plan.state
+        while plan.ready and len(plan.running) < plan.workers:
             if state.cancel_event.is_set():
-                final_status = "failed" if failed_nodes and aborted else "cancelled"
-                error = (
-                    "节点失败，已中止：" + "，".join(failed_nodes)
-                    if final_status == "failed"
-                    else "运行已取消"
+                break
+            node_id = plan.ready.popleft()
+            if plan.nodes[node_id].get("muted"):
+                plan.statuses[node_id] = "skipped"
+                state.node_states[node_id] = "skipped"
+                ctx.emit_node(node_id, "skipped", error="节点已静音")
+                continue
+            plan.statuses[node_id] = "running"
+            state.node_states[node_id] = "running"
+            ctx.emit_node(node_id, "running")
+            future = plan.pool.submit(
+                self._execute_node,
+                plan.nodes[node_id],
+                self._build_inputs(
+                    node_id, plan.pred_edges, ctx, plan.active_edges
+                ),
+                ctx,
+            )
+            plan.running[future] = node_id
+
+    def _collect(self, plan: _RunPlan, *, timeout: float) -> bool:
+        ctx, state = plan.ctx, plan.state
+        aborted = False
+        terminal_states = {"success", "failed", "skipped", "cancelled"}
+        done, _ = wait(
+            plan.running.keys(), timeout=timeout, return_when=FIRST_COMPLETED
+        )
+        for future in done:
+            node_id = plan.running.pop(future)
+            ok, output, error, duration_ms = self._future_result(future)
+            if ok:
+                plan.statuses[node_id] = "success"
+                state.node_states[node_id] = "success"
+                plan.active_ports[node_id] = _active_ports_of(output)
+                ctx.emit_node(
+                    node_id, "success", duration_ms=duration_ms, output=output
                 )
-            elif failed_nodes:
-                final_status = "failed"
-                error = "节点失败：" + "，".join(failed_nodes)
-            else:
-                final_status = "success"
-                error = None
-            return self._finish(state, final_status, error, ctx)
-        except BaseException as exc:
-            log.exception("执行器异常")
-            return self._fail(state, f"{type(exc).__name__}: {exc}")
-        finally:
+                continue
+            plan.statuses[node_id] = "failed"
+            state.node_states[node_id] = "failed"
+            plan.failed_nodes.append(node_id)
+            ctx.emit_node(node_id, "failed", duration_ms=duration_ms, error=error)
+            ctx.log(node_id, error or "节点执行失败", "error")
+            if self.config.on_error == "abort":
+                aborted = True
+                state.cancel_event.set()
+        if plan.sender_ids and all(
+            plan.statuses[sender_id] in terminal_states for sender_id in plan.sender_ids
+        ):
             ctx.broadcast_bus.close_all()
-            pool.shutdown(wait=False, cancel_futures=True)
+        return aborted
+
+    def _drain(self, plan: _RunPlan) -> None:
+        ctx, state = plan.ctx, plan.state
+        if plan.running:
+            done, not_done = wait(plan.running.keys(), timeout=1.0)
+            for future in done:
+                node_id = plan.running.pop(future)
+                ok, output, error, duration_ms = self._future_result(future)
+                if ok:
+                    plan.statuses[node_id] = "success"
+                    state.node_states[node_id] = "success"
+                    plan.active_ports[node_id] = _active_ports_of(output)
+                    ctx.emit_node(
+                        node_id, "success", duration_ms=duration_ms, output=output
+                    )
+                else:
+                    plan.statuses[node_id] = "failed"
+                    state.node_states[node_id] = "failed"
+                    ctx.emit_node(
+                        node_id, "failed", duration_ms=duration_ms, error=error
+                    )
+            for node_id in not_done:
+                plan.running.pop(node_id, None)
+                plan.statuses[node_id] = "cancelled"
+                state.node_states[node_id] = "cancelled"
+                ctx.emit_node(node_id, "cancelled", error="运行已取消")
+        for node_id in plan.pending:
+            plan.statuses[node_id] = (
+                "cancelled" if state.cancel_event.is_set() else "skipped"
+            )
+            state.node_states[node_id] = plan.statuses[node_id]
+            ctx.emit_node(
+                node_id,
+                plan.statuses[node_id],
+                error="运行已取消" if plan.statuses[node_id] == "cancelled" else "未执行",
+            )
+        plan.pending.clear()
+
+    def _finish_run(self, plan: _RunPlan, aborted: bool) -> dict[str, Any]:
+        ctx, state = plan.ctx, plan.state
+        leaves = [node_id for node_id in plan.nodes if not plan.succs[node_id]]
+        result = {
+            node_id: ctx.node_outputs.get(node_id)
+            for node_id in leaves
+            if node_id in ctx.node_outputs
+        }
+        state.result = json_safe(result, max_str=8000)
+        if state.cancel_event.is_set():
+            final_status = "failed" if plan.failed_nodes and aborted else "cancelled"
+            error = (
+                "节点失败，已中止：" + "，".join(plan.failed_nodes)
+                if final_status == "failed"
+                else "运行已取消"
+            )
+        elif plan.failed_nodes:
+            final_status = "failed"
+            error = "节点失败：" + "，".join(plan.failed_nodes)
+        else:
+            final_status = "success"
+            error = None
+        return self._finish(state, final_status, error, ctx)
 
     # ------------------------------------------------------------------
     @staticmethod
