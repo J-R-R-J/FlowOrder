@@ -427,6 +427,14 @@ a { color: var(--blue); text-underline-offset: 2px; }
 .library-group-head h2 { margin: 0; font-size: 13px; font-weight: 500; letter-spacing: -0.01em; }
 .library-group-head span { color: var(--text-4); font-family: var(--mono); font-size: 9.5px; }
 .library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+/* 虚拟滚动：只挂载视口附近的块，绝对定位由 JS 计算。 */
+.library-virtual { position: relative; display: block; gap: 0; }
+.library-virtual-spacer { width: 100%; pointer-events: none; }
+.library-vblock { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
+.library-vblock.library-group { display: block; }
+.library-row { display: grid; grid-template-columns: repeat(var(--library-cols, 1), minmax(0, 1fr)); gap: 12px; }
+.library-virtual .library-group-head { margin: 0; padding: 0 0 9px; }
+.library-virtual .library-node { height: 100%; }
 .library-node {
   position: relative;
   padding: 16px;

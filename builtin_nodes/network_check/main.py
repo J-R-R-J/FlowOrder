@@ -2,25 +2,67 @@ from __future__ import annotations
 
 import socket
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any
 
-from backend.network import build_opener, describe_error, proxy_urls
 from backend.node_base import BaseNode, PortSpec, register
+from backend.safe_http import SsrfError, resolve_public
+from backend.safe_http import request as safe_request
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
-        return None
+def _split_host_port(target: str, default_port: int) -> tuple[str, int]:
+    host = target
+    port = default_port
+    if ":" in target and not target.startswith("["):
+        parts = target.rsplit(":", 1)
+        host = parts[0]
+        try:
+            port = int(parts[1])
+        except ValueError:
+            pass
+    return host, port
+
+
+def _check_dns(target: str) -> dict[str, Any]:
+    host = urllib.parse.urlsplit(target if "://" in target else f"//{target}").hostname or target
+    addresses = sorted({item[1][0] for item in resolve_public(host, 0)})
+    return {"host": host, "addresses": addresses, "ok": bool(addresses)}
+
+
+def _check_tcp(target: str, port: int, timeout: float) -> dict[str, Any]:
+    host, resolved_port = _split_host_port(target, port)
+    # TCP 检测同样受 SSRF 白名单约束，避免变成内网端口扫描器。
+    resolve_public(host, resolved_port)
+    with socket.create_connection((host, resolved_port), timeout=timeout):
+        return {"host": host, "port": resolved_port, "ok": True}
+
+
+def _check_http(target: str, timeout: float, follow: bool, expected: int) -> dict[str, Any]:
+    url = target if "://" in target else f"https://{target}"
+    response = safe_request(
+        url,
+        method="GET",
+        headers={"User-Agent": "FlowOrder/0.6 network-check"},
+        timeout=timeout,
+        max_bytes=1024 * 1024,
+        max_redirects=5 if follow else 0,
+    )
+    result: dict[str, Any] = {
+        "url": url,
+        "status": response.status,
+        "final_url": response.url,
+        "ok": response.status < 400,
+    }
+    if expected:
+        result["ok"] = response.status == expected
+    return result
 
 
 @register
 class NetworkCheckNode(BaseNode):
     type_name = "network_check"
     display_name = "网络检测"
-    description = "检测 HTTP 状态、TCP 端口或 DNS 解析。"
+    description = "检测 HTTP 状态、TCP 端口或 DNS 解析；所有检测共享 SSRF 内网拦截，只允许公网目标。"
     category = "网络"
     icon = "◎"
     input_ports = [PortSpec("input", "any", "输入")]
@@ -42,9 +84,6 @@ class NetworkCheckNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        services = getattr(context, "services", {}) or {}
-        config = services.get("config")
-        secrets = services.get("secrets")
         target = str(self.params.get("target") or "").strip()
         if not target:
             raise ValueError("请填写检测目标")
@@ -52,54 +91,23 @@ class NetworkCheckNode(BaseNode):
         kind = str(self.params.get("check_type") or "http")
         started = time.perf_counter()
         result: dict[str, Any] = {"type": kind, "target": target, "ok": False}
-        if kind == "dns":
-            try:
-                host = urllib.parse.urlsplit(target if "://" in target else f"//{target}").hostname or target
-                addresses = sorted({item[4][0] for item in socket.getaddrinfo(host, None)})
-                result.update({"host": host, "addresses": addresses, "ok": bool(addresses)})
-            except OSError as exc:
-                result.update({"error": str(exc)})
-        elif kind == "tcp":
-            host = target
-            port = int(self.params.get("port") or 443)
-            if ":" in target and not target.startswith("["):
-                parts = target.rsplit(":", 1)
-                host = parts[0]
-                try:
-                    port = int(parts[1])
-                except ValueError:
-                    pass
-            try:
-                with socket.create_connection((host, port), timeout=timeout):
-                    result.update({"host": host, "port": port, "ok": True})
-            except OSError as exc:
-                result.update({"host": host, "port": port, "error": str(exc)})
-        else:
-            url = target if "://" in target else f"https://{target}"
-            if config is None or secrets is None:
-                raise RuntimeError("网络节点缺少运行服务（config/secrets）")
-            opener = build_opener(config.network, secrets)
-            if not self.params.get("follow_redirects", True):
-                if config.network.proxy_mode == "none":
-                    proxy_handler = urllib.request.ProxyHandler({})
-                elif config.network.proxy_mode == "system":
-                    proxy_handler = urllib.request.ProxyHandler()
-                else:
-                    proxy_handler = urllib.request.ProxyHandler(proxy_urls(config.network, secrets))
-                opener = urllib.request.build_opener(proxy_handler, _NoRedirect())
-            request = urllib.request.Request(url, method="GET", headers={"User-Agent": "FlowOrder/0.2 network-check"})
-            try:
-                with opener.open(request, timeout=timeout) as response:
-                    status = int(response.status)
-                    result.update({"url": url, "status": status, "final_url": response.geturl(), "ok": status < 400})
-            except urllib.error.HTTPError as exc:
-                status = int(exc.code)
-                result.update({"url": url, "status": status, "ok": status < 400, "error": f"HTTP {status}"})
-            except (urllib.error.URLError, OSError) as exc:
-                result.update({"url": url, "error": describe_error(exc)})
-            expected = int(self.params.get("expected_status") or 0)
-            if expected:
-                result["ok"] = int(result.get("status") or 0) == expected
+        try:
+            if kind == "dns":
+                result.update(_check_dns(target))
+            elif kind == "tcp":
+                port = int(self.params.get("port") or 443)
+                result.update(_check_tcp(target, port, timeout))
+            else:
+                result.update(
+                    _check_http(
+                        target,
+                        timeout,
+                        bool(self.params.get("follow_redirects", True)),
+                        int(self.params.get("expected_status") or 0),
+                    )
+                )
+        except (SsrfError, TimeoutError, OSError, ValueError) as exc:
+            result["error"] = str(exc)
         result["latency_ms"] = int((time.perf_counter() - started) * 1000)
         context.log("", f"网络检测 {kind} {target} → {'可用' if result['ok'] else '不可用'}（{result['latency_ms']} ms）", "info" if result["ok"] else "warning")
         return {"ok": bool(result["ok"]), "result": result}

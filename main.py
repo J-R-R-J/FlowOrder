@@ -91,9 +91,11 @@ def _build_context(config, paths, version: str):
     if str(plugin_libs) not in sys.path:
         sys.path.insert(0, str(plugin_libs))
     loader = PluginLoader(registry, builtin_nodes_dir(), paths.nodes_dir)
-    loaded = loader.load_all()
+    # 启动阶段只读 manifest；插件模块在第一次执行对应节点时才导入，
+    # 避免顶层 import / 副作用 / 重型依赖拖慢启动。
+    loaded = loader.scan_all()
     logging.getLogger("floworder").info(
-        "节点插件加载完成：%d 个可用，%d 个失败",
+        "节点清单扫描完成：%d 个可用，%d 个失败（插件将在首次运行时导入）",
         len(loaded),
         len(loader.failures()),
     )
@@ -117,6 +119,7 @@ def _build_context(config, paths, version: str):
         broadcaster=manager,
         store=runs,
         services=services,
+        resolver=loader.resolve,
     )
     trigger_service = TriggerService(
         paths=paths,

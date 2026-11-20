@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
-from backend.node_utils import parse_json, pick_path, render_template
+from backend.node_utils import extract_json, parse_json, pick_path, render_template
 
 
 def _default_input(inputs: dict[str, Any]) -> str:
@@ -17,33 +17,6 @@ def _default_input(inputs: dict[str, Any]) -> str:
     if isinstance(payload, str):
         return payload
     return json.dumps(payload, ensure_ascii=False)
-
-
-def _extract_json(text: str) -> Any:
-    try:
-        return json.loads(text)
-    except ValueError:
-        pass
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        try:
-            return json.loads("\n".join(lines).strip())
-        except ValueError:
-            pass
-    for opener, closer in (("{", "}"), ("[", "]")):
-        start = text.find(opener)
-        end = text.rfind(closer)
-        if start != -1 and end > start:
-            try:
-                return json.loads(text[start : end + 1])
-            except ValueError:
-                continue
-    return None
 
 
 @register
@@ -160,7 +133,7 @@ class AgentModelNode(BaseNode):
                 response_format=response_format,
                 timeout=timeout,
             )
-            parsed = _extract_json(result["text"]) if response_format == "json" else None
+            parsed = extract_json(result["text"]) if response_format == "json" else None
             context.log(
                 "",
                 f"{provider.name} · {result['model']} → {result['elapsed_ms']} ms"
@@ -205,7 +178,7 @@ class AgentModelNode(BaseNode):
                 response_format=response_format,
                 timeout=timeout,
             )
-            parsed = _extract_json(result["text"]) if response_format == "json" else None
+            parsed = extract_json(result["text"]) if response_format == "json" else None
             results.append(
                 {
                     "index": index,

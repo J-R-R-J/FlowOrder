@@ -17,12 +17,14 @@ import importlib.util
 import logging
 import os
 import sys
+import threading
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from . import import_audit
 from .node_base import BaseNode, PortSpec, unregister
 from .registry import NodeRegistry
 from .util import is_valid_id, read_json
@@ -53,6 +55,21 @@ PEP594_REMOVED = {
 }
 
 
+def _public_port(item: Any) -> dict[str, Any]:
+    """清单里的端口既可能是字典，也可能被插件写成字符串。"""
+    if isinstance(item, str):
+        return {"name": item, "type": "any", "label": item, "multiple": True}
+    if isinstance(item, dict):
+        name = str(item.get("name") or "port")
+        return {
+            "name": name,
+            "type": str(item.get("type") or "any"),
+            "label": str(item.get("label") or name),
+            "multiple": bool(item.get("multiple", True)),
+        }
+    return {"name": "port", "type": "any", "label": "port", "multiple": True}
+
+
 @dataclass
 class PluginRecord:
     id: str
@@ -60,9 +77,15 @@ class PluginRecord:
     source: str
     manifest: dict[str, Any] = field(default_factory=dict)
     module_name: str = ""
+    # loaded 表示“清单有效、可以出现在节点库”；imported 才表示模块已执行、
+    # 类已注册。启动扫描只做前者，插件代码要到真正运行时才导入。
     loaded: bool = False
+    imported: bool = False
     error: str = ""
     missing: list[str] = field(default_factory=list)
+    guide: str = ""
+    card: dict[str, Any] = field(default_factory=dict)
+    audit: list[dict[str, Any]] = field(default_factory=list)
 
     def public(self) -> dict[str, Any]:
         manifest = self.manifest or {}
@@ -78,11 +101,48 @@ class PluginRecord:
             "source": self.source,
             "path": str(self.path),
             "loaded": self.loaded,
+            "imported": self.imported,
             "error": self.error,
             "missing": list(self.missing),
             "input_ports": ports_in,
             "output_ports": ports_out,
         }
+
+    def describe(self) -> dict[str, Any]:
+        """与 BaseNode.describe() 同构的静态清单，不导入插件即可生成。"""
+        manifest = self.manifest or {}
+        return {
+            "id": self.id,
+            "name": manifest.get("name") or self.id,
+            "description": manifest.get("description", ""),
+            "category": manifest.get("category") or "其他",
+            "icon": manifest.get("icon") or "◆",
+            "version": manifest.get("version") or "1.0.0",
+            "source": self.source,
+            "guide": self.guide,
+            "card": dict(self.card),
+            "input_ports": [_public_port(item) for item in manifest.get("input_ports") or []],
+            "output_ports": [_public_port(item) for item in manifest.get("output_ports") or []],
+            "params_schema": manifest.get("params_schema") or {"type": "object", "properties": {}},
+            "requires": manifest.get("requires") or {},
+            "loaded": self.loaded,
+            "imported": self.imported,
+            "missing": list(self.missing),
+            "error": self.error,
+            "audit": list(self.audit),
+        }
+
+
+def _entry_path(plugin_dir: Path, manifest: dict[str, Any]) -> tuple[Path | None, str]:
+    entry = str(manifest.get("entry") or "main.py")
+    try:
+        resolved = (plugin_dir / entry).resolve()
+        resolved.relative_to(plugin_dir.resolve())
+    except (OSError, ValueError):
+        return None, f"入口文件越界：{entry}"
+    if not resolved.exists():
+        return None, f"入口文件不存在：{entry}"
+    return resolved, ""
 
 
 def _read_guide(plugin_dir: Path, manifest: dict[str, Any]) -> str:
@@ -209,6 +269,7 @@ class PluginLoader:
         self.user_dir = Path(user_dir)
         self.records: dict[str, PluginRecord] = {}
         self._failed: list[PluginRecord] = []
+        self._import_lock = threading.RLock()
         # os.add_dll_directory 返回的句柄必须一直持有，否则目录会立刻失效。
         self._dll_handles: list[Any] = []
         self._dll_dirs: set[str] = set()
@@ -231,14 +292,19 @@ class PluginLoader:
         self._dll_dirs.add(resolved)
         self._dll_handles.append(handle)
 
-    # ---- 发现 -----------------------------------------------------
-    def load_all(self) -> list[PluginRecord]:
+    # ---- 发现（只读清单，不执行插件代码） -------------------------
+    def scan_all(self) -> list[PluginRecord]:
+        """启动扫描：只读 manifest.json / guide.md / 卡片声明，绝不 import。
+
+        插件模块的顶层代码、网络请求、重型依赖都推迟到第一次真正执行该
+        节点时（``resolve``），因此节点数量不会拖慢应用启动。
+        """
         for record in self.records.values():
             unregister(record.id)
         self.records.clear()
         self._failed.clear()
 
-        loaded: list[PluginRecord] = []
+        available: list[PluginRecord] = []
         for directory, source in (
             (self.builtin_dir, "builtin"),
             (self.user_dir, "user"),
@@ -255,14 +321,32 @@ class PluginLoader:
                 ),
                 key=lambda item: item.name.lower(),
             ):
-                record = self._load_plugin(plugin_dir, source)
+                record = self._scan_plugin(plugin_dir, source)
                 if record.loaded:
-                    loaded.append(record)
+                    available.append(record)
                 else:
                     self._failed.append(record)
-        return loaded
+        return available
 
-    def _load_plugin(self, plugin_dir: Path, source: str) -> PluginRecord:
+    def load_all(self) -> list[PluginRecord]:
+        """兼容入口：扫描并立即导入全部插件（测试与旧调用方使用）。
+
+        应用启动路径请用 ``scan_all``；这里会执行插件顶层代码。
+        """
+        self.scan_all()
+        available: list[PluginRecord] = []
+        for plugin_id in list(self.records):
+            record = self.records[plugin_id]
+            if not record.loaded:
+                continue
+            if self.resolve(plugin_id) is not None:
+                available.append(record)
+            elif record not in self._failed:
+                self._failed.append(record)
+        return available
+
+    def _scan_plugin(self, plugin_dir: Path, source: str) -> PluginRecord:
+        """只读清单与静态文件；任何插件代码都不在这里执行。"""
         manifest_path = plugin_dir / "manifest.json"
         guess_id = plugin_dir.name
         try:
@@ -317,70 +401,103 @@ class PluginLoader:
             log.warning("跳过插件 %s：%s", plugin_id, record.error)
             return record
 
-        entry = str(manifest.get("entry") or "main.py")
-        entry_path = (plugin_dir / entry).resolve()
-        try:
-            entry_path.relative_to(plugin_dir.resolve())
-        except ValueError:
-            record.error = f"入口文件越界：{entry}"
-            self.records[plugin_id] = record
-            return record
-        if not entry_path.exists():
-            record.error = f"入口文件不存在：{entry}"
+        entry_path, entry_error = _entry_path(plugin_dir, manifest)
+        if entry_path is None:
+            record.error = entry_error
             self.records[plugin_id] = record
             return record
 
-        module_name = f"floworder_plugin_{plugin_id}_{source}"
+        record.guide = _read_guide(plugin_dir, manifest)
+        card = manifest.get("card")
+        if isinstance(card, dict):
+            record.card = card
+        issues = import_audit.audit_file(entry_path)
+        if issues:
+            record.audit = [issue.to_dict() for issue in issues]
+            log.warning(
+                "插件 %s 顶层存在重型导入（应移入 run()/按需加载）：%s",
+                plugin_id,
+                "，".join(
+                    f"{issue.module}@{issue.line}（{issue.scope}）" for issue in issues
+                ),
+            )
+        record.loaded = True
+        self.records[plugin_id] = record
+        return record
+
+    def resolve(self, plugin_id: str) -> type[BaseNode] | None:
+        """按需导入插件并返回节点类；已导入时直接命中注册表。"""
+        record = self.records.get(plugin_id)
+        if record is None or not record.loaded:
+            return None
+        cls = self.registry.get(plugin_id)
+        if record.imported and cls is not None:
+            return cls
+        with self._import_lock:
+            cls = self.registry.get(plugin_id)
+            if record.imported and cls is not None:
+                return cls
+            try:
+                cls = self._import_record(record)
+            except BaseException as exc:  # 插件代码可能抛 SystemExit 等
+                if isinstance(exc, KeyboardInterrupt):
+                    raise
+                record.error = f"{type(exc).__name__}: {exc}"
+                detail = "".join(
+                    traceback.format_exception_only(type(exc), exc)
+                ).strip()
+                log.error("插件 %s 导入失败：%s", plugin_id, detail)
+                if record not in self._failed:
+                    self._failed.append(record)
+                return None
+            log.info("已导入节点插件 %s（%s）", plugin_id, record.source)
+            return cls
+
+    def _import_record(self, record: PluginRecord) -> type[BaseNode] | None:
+        manifest = record.manifest
+        entry_path, entry_error = _entry_path(record.path, manifest)
+        if entry_path is None:
+            raise FileNotFoundError(entry_error)
+        module_name = f"floworder_plugin_{record.id}_{record.source}"
         record.module_name = module_name
-        try:
-            module = self._import_module(module_name, entry_path)
-            cls = self._resolve_class(module, manifest, plugin_id)
-            if cls is None:
-                raise LookupError(
-                    f"未找到已注册的节点类（entry_class="
-                    f"{manifest.get('entry_class', '') or '未指定'}）"
-                )
-            if getattr(cls, "type_name", "") != plugin_id:
-                raise ValueError(
-                    f"类 type_name={getattr(cls, 'type_name', '')!r} 与 manifest id 不一致"
-                )
-            cls.source = source
-            cls.plugin_dir = str(plugin_dir.resolve())
-            cls.version = str(manifest.get("version") or getattr(cls, "version", "1.0.0"))
-            if manifest.get("category"):
-                cls.category = str(manifest["category"])
-            if manifest.get("icon"):
-                cls.icon = str(manifest["icon"])
-            guide_text = _read_guide(plugin_dir, manifest)
-            if guide_text:
-                cls.guide = guide_text
-            card = manifest.get("card")
-            if isinstance(card, dict):
-                cls.card = card
-            if isinstance(manifest.get("params_schema"), dict):
-                cls.params_schema = manifest["params_schema"]
-            if "input_ports" in manifest:
-                cls.input_ports = _ports(
-                    manifest.get("input_ports"), getattr(cls, "input_ports", [])
-                )
-            if "output_ports" in manifest:
-                cls.output_ports = _ports(
-                    manifest.get("output_ports"), getattr(cls, "output_ports", [])
-                )
-            if isinstance(manifest.get("requires"), dict):
-                cls.requires = manifest["requires"]
-            record.loaded = True
-            self.records[plugin_id] = record
-            log.info("已加载节点插件 %s（%s）", plugin_id, source)
-            return record
-        except BaseException as exc:  # 插件代码可能抛 SystemExit 等
-            if isinstance(exc, (KeyboardInterrupt,)):
-                raise
-            record.error = f"{type(exc).__name__}: {exc}"
-            detail = "".join(traceback.format_exception_only(type(exc), exc)).strip()
-            log.error("插件 %s 加载失败：%s", plugin_id, detail)
-            self.records[plugin_id] = record
-            return record
+        module = self._import_module(module_name, entry_path)
+        cls = self._resolve_class(module, manifest, record.id)
+        if cls is None:
+            raise LookupError(
+                f"未找到已注册的节点类（entry_class="
+                f"{manifest.get('entry_class', '') or '未指定'}）"
+            )
+        if getattr(cls, "type_name", "") != record.id:
+            raise ValueError(
+                f"类 type_name={getattr(cls, 'type_name', '')!r} 与 manifest id 不一致"
+            )
+        cls.source = record.source
+        cls.plugin_dir = str(record.path.resolve())
+        cls.version = str(manifest.get("version") or getattr(cls, "version", "1.0.0"))
+        if manifest.get("category"):
+            cls.category = str(manifest["category"])
+        if manifest.get("icon"):
+            cls.icon = str(manifest["icon"])
+        if record.guide:
+            cls.guide = record.guide
+        if record.card:
+            cls.card = record.card
+        if isinstance(manifest.get("params_schema"), dict):
+            cls.params_schema = manifest["params_schema"]
+        if "input_ports" in manifest:
+            cls.input_ports = _ports(
+                manifest.get("input_ports"), getattr(cls, "input_ports", [])
+            )
+        if "output_ports" in manifest:
+            cls.output_ports = _ports(
+                manifest.get("output_ports"), getattr(cls, "output_ports", [])
+            )
+        if isinstance(manifest.get("requires"), dict):
+            cls.requires = manifest["requires"]
+        record.loaded = True
+        record.imported = True
+        record.error = ""
+        return cls
 
     def _import_module(self, module_name: str, entry_path: Path) -> ModuleType:
         for key in [key for key in sys.modules if key == module_name or key.startswith(module_name + ".")]:
@@ -389,13 +506,15 @@ class PluginLoader:
         plugin_dir = str(entry_path.parent)
         if plugin_dir not in sys.path:
             sys.path.append(plugin_dir)
-        spec = importlib.util.spec_from_file_location(module_name, entry_path)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"无法为 {entry_path} 创建模块规格")
-        module = importlib.util.module_from_spec(spec)
+        # 直接编译源码而不是走 importlib 的 .pyc 缓存：同一秒内保存、文件大小
+        # 不变时，mtime+size 校验会让热重载读到旧字节码。
+        module = ModuleType(module_name)
+        module.__file__ = str(entry_path)
+        module.__package__ = ""
         sys.modules[module_name] = module
         try:
-            spec.loader.exec_module(module)
+            source = entry_path.read_bytes()
+            exec(compile(source, str(entry_path), "exec"), module.__dict__)
         except BaseException:
             sys.modules.pop(module_name, None)
             raise
@@ -453,9 +572,16 @@ class PluginLoader:
                     continue
                 sys.modules.pop(name, None)
         importlib.invalidate_caches()
-        new_record = self._load_plugin(path, source)
+        new_record = self._scan_plugin(path, source)
         if not new_record.loaded:
             return {"ok": False, "error": new_record.error, "id": plugin_id}
+        cls = self.resolve(plugin_id)
+        if cls is None:
+            return {
+                "ok": False,
+                "error": new_record.error or "插件导入失败",
+                "id": plugin_id,
+            }
         return {"ok": True, "id": plugin_id, "plugin": new_record.public()}
 
     def close(self) -> None:
@@ -472,6 +598,19 @@ class PluginLoader:
         self._dll_dirs.clear()
 
     # ---- 查询 -----------------------------------------------------
+    def manifests(self) -> list[dict[str, Any]]:
+        """节点库清单：完全来自 manifest 静态扫描，不触发插件导入。"""
+        result = [
+            record.describe()
+            for record in self.records.values()
+            if record.loaded
+        ]
+        result.sort(key=lambda item: (item.get("category", ""), item.get("name", "")))
+        return result
+
+    def count(self) -> int:
+        return sum(1 for record in self.records.values() if record.loaded)
+
     def describe(self) -> list[dict[str, Any]]:
         seen: set[str] = set()
         result: list[dict[str, Any]] = []

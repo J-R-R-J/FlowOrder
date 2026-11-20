@@ -120,7 +120,7 @@ def build_router(ctx: AppContext) -> APIRouter:
     @router.get("/api/nodes")
     def list_nodes() -> dict:
         return {
-            "nodes": ctx.registry.manifests(),
+            "nodes": ctx.loader.manifests(),
             "plugins": ctx.loader.describe(),
             "failures": ctx.loader.failures(),
             "runtime": {

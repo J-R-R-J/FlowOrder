@@ -2,22 +2,21 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any
 
-from backend.network import build_opener, describe_error
 from backend.node_base import BaseNode, PortSpec, register
+from backend.safe_http import SsrfError
+from backend.safe_http import request as safe_request
 
-MAX_BODY_BYTES = 2_000_000
+MAX_BODY_BYTES = 10 * 1024 * 1024
 
 
 @register
 class HttpRequestNode(BaseNode):
     type_name = "http_request"
     display_name = "HTTP 请求"
-    description = "调用 HTTP(S) 接口，返回状态码、响应头与响应体。"
+    description = "调用 HTTP(S) 接口，返回状态码、响应头与响应体；带 SSRF 校验、逐跳重定向校验与 10MB 流式上限。"
     category = "网络"
     icon = "⇄"
     input_ports = [PortSpec("input", "any", "输入")]
@@ -87,38 +86,30 @@ class HttpRequestNode(BaseNode):
         timeout = min(max(timeout, 1.0), 300.0)
 
         context.check_cancelled()
-        services = getattr(context, "services", {}) or {}
-        config = services.get("config")
-        secrets = services.get("secrets")
-        opener = build_opener(config.network, secrets) if config is not None and secrets is not None else urllib.request.build_opener()
-        request = urllib.request.Request(
-            url, data=body_bytes, headers=headers, method=method
-        )
         start = time.perf_counter()
-        status = 0
-        reason = ""
-        response_headers: dict[str, str] = {}
-        raw = b""
         try:
-            with opener.open(request, timeout=timeout) as response:
-                status = int(response.status)
-                reason = str(response.reason or "")
-                response_headers = {key: value for key, value in response.headers.items()}
-                raw = response.read(MAX_BODY_BYTES + 1)
-        except urllib.error.HTTPError as exc:
-            status = int(exc.code)
-            reason = str(exc.reason or "")
-            response_headers = {key: value for key, value in exc.headers.items()}
-            raw = exc.read(MAX_BODY_BYTES + 1)
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"请求失败：{describe_error(exc)}") from exc
+            response = safe_request(
+                url,
+                method=method,
+                headers=headers,
+                body=body_bytes,
+                timeout=timeout,
+                max_bytes=MAX_BODY_BYTES,
+            )
+        except SsrfError as exc:
+            raise RuntimeError(f"请求被安全沙箱拒绝：{exc}") from exc
+        except TimeoutError as exc:
+            raise TimeoutError(f"请求超过 {timeout:g} 秒：{exc}") from exc
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"请求失败：{type(exc).__name__}: {exc}") from exc
         elapsed_ms = int((time.perf_counter() - start) * 1000)
         context.check_cancelled()
 
-        truncated = len(raw) > MAX_BODY_BYTES
-        if truncated:
-            raw = raw[:MAX_BODY_BYTES]
-        text = raw.decode("utf-8", errors="replace")
+        status = response.status
+        reason = response.reason
+        response_headers = response.headers
+        truncated = response.truncated
+        text = response.text()
         content_type = response_headers.get("Content-Type", "")
         parsed_json: Any = None
         if "json" in content_type.lower() or text[:1] in "[{":

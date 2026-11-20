@@ -81,8 +81,12 @@ class WorkflowExecutor:
         config: ExecutorConfig,
         broadcaster: ConnectionManager,
         services: dict[str, Any] | None = None,
+        resolver: Any = None,
     ) -> None:
         self.registry = registry
+        # resolver 允许插件懒加载：默认直接用注册表，应用运行期传入
+        # PluginLoader.resolve，第一次执行到某类节点时才导入插件。
+        self.resolve = resolver or registry.get
         self.config = config
         self.broadcaster = broadcaster
         self.services = services or {}
@@ -123,7 +127,7 @@ class WorkflowExecutor:
         unknown = [
             f"{node_id}（{node['type']}）"
             for node_id, node in nodes.items()
-            if self.registry.get(node["type"]) is None
+            if self.resolve(node["type"]) is None
         ]
         if unknown:
             return self._fail(
@@ -152,7 +156,7 @@ class WorkflowExecutor:
         sender_ids = {
             node_id
             for node_id, node in nodes.items()
-            if getattr(self.registry.get(node["type"]), "broadcast_sender", False)
+            if getattr(self.resolve(node["type"]), "broadcast_sender", False)
         }
         # 广播接收端会阻塞等待发送端；线程池上限按接收端数量增加，
         # 避免接收端等待时饿死发送端。普通节点仍以 node_workers 为基准。
@@ -160,7 +164,7 @@ class WorkflowExecutor:
         deferred_count = sum(
             1
             for node in nodes.values()
-            if getattr(self.registry.get(node["type"]), "deferred_start", False)
+            if getattr(self.resolve(node["type"]), "deferred_start", False)
         )
         workers = max(1, min(32, base_workers + deferred_count))
         pool = ThreadPoolExecutor(
@@ -409,7 +413,7 @@ class WorkflowExecutor:
         self, node: dict[str, Any], inputs: dict[str, Any], ctx: RunContext
     ) -> tuple[bool, Any, str | None, int]:
         start = time.perf_counter()
-        cls = self.registry.get(node["type"])
+        cls = self.resolve(node["type"])
         if cls is None:
             return False, None, f"未注册的节点类型：{node['type']}", 0
         instance: BaseNode | None = None

@@ -13,3 +13,9 @@ Thumbs.db
 node_modules/
 .pytest_cache/
 .mypy_cache/
+.coverage
+coverage/
+lcov.info
+.metrics/
+.quality/
+.vs/

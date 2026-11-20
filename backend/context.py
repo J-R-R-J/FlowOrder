@@ -29,7 +29,7 @@ class AppContext:
     run_service: RunService
     secrets: SecretStore | None = None
     triggers: Any = None
-    version: str = "0.5.0"
+    version: str = "0.6.0"
     started_at: str = field(default_factory=now_iso)
     watcher: Any = None
     active_port: int = 0
@@ -52,7 +52,7 @@ class AppContext:
             "platform": platform.platform(),
             "data_dir": str(self.paths.root),
             "frontend_dir": str(self.frontend_dir),
-            "node_count": self.registry.count(),
+            "node_count": self.loader.count(),
             "template_count": len(self.templates.list()),
             "dev_mode": self.config.dev_mode,
             "automation": self.config.automation.model_dump(),

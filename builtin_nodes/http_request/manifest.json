@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "http_request",
   "name": "HTTP 请求",
-  "description": "调用一个 HTTP(S) 接口，返回状态码、响应头与响应体。API Key 建议放在环境变量中，通过 {{env.NAME}} 注入请求头。",
+  "description": "调用一个 HTTP(S) 接口，返回状态码、响应头与响应体；请求经过 SSRF 校验、逐跳重定向校验、DNS 固定与 10MB 流式上限。API Key 建议放在环境变量中，通过 {{env.NAME}} 注入请求头。",
   "category": "网络",
   "icon": "⇄",
   "version": "1.0.0",

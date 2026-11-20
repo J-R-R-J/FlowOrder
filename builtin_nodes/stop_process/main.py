@@ -166,6 +166,86 @@ def _post_close(pid: int) -> bool:
     return found[0]
 
 
+def _child_pids(root: int) -> list[int]:
+    """用 Toolhelp 快照建立父子表，返回 root 及其全部后代（子进程优先）。"""
+    if os.name != "nt":
+        return [root]
+    import ctypes
+    from ctypes import wintypes
+
+    class _PROCESSENTRY32(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", ctypes.c_char * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = kernel32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or int(snap) == -1:
+        return [root]
+    entry = _PROCESSENTRY32()
+    entry.dwSize = ctypes.sizeof(_PROCESSENTRY32)
+    children: dict[int, list[int]] = {}
+    try:
+        if kernel32.Process32First(snap, ctypes.byref(entry)):
+            while True:
+                children.setdefault(int(entry.th32ParentProcessID), []).append(
+                    int(entry.th32ProcessID)
+                )
+                if not kernel32.Process32Next(snap, ctypes.byref(entry)):
+                    break
+    finally:
+        kernel32.CloseHandle(snap)
+    ordered: list[int] = []
+    stack = [root]
+    seen = {root}
+    while stack:
+        current = stack.pop()
+        for child in children.get(current, []):
+            if child in seen:
+                continue
+            seen.add(child)
+            stack.append(child)
+            ordered.append(child)
+    ordered.reverse()
+    ordered.append(root)
+    return ordered
+
+
+def _terminate_direct(pid: int, tree: bool) -> bool:
+    """taskkill 被拒绝时的兜底：直接 TerminateProcess（可递归子进程）。"""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    ok = False
+    for target in _child_pids(pid) if tree else [pid]:
+        handle = kernel32.OpenProcess(0x0001, False, target)  # PROCESS_TERMINATE
+        if not handle:
+            continue
+        try:
+            if kernel32.TerminateProcess(handle, 1):
+                ok = ok or target == pid
+        finally:
+            kernel32.CloseHandle(handle)
+    return ok
+
+
 def _taskkill(pid: int, *, force: bool, tree: bool = True) -> tuple[bool, str]:
     command = ["taskkill", "/PID", str(pid)]
     if tree:
@@ -175,16 +255,21 @@ def _taskkill(pid: int, *, force: bool, tree: bool = True) -> tuple[bool, str]:
     try:
         result = subprocess.run(command, capture_output=True, check=False)
     except OSError as exc:
-        return False, str(exc)
-    text = (_decode(result.stdout) + _decode(result.stderr)).strip()
-    if result.returncode == 0:
+        result = None
+        text = str(exc)
+    else:
+        text = (_decode(result.stdout) + _decode(result.stderr)).strip()
+    if result is not None and result.returncode == 0:
         return True, text
+    # 受限令牌/AppContainer 下 taskkill 可能拿不到目标进程；直接内核 API 兜底。
+    if force and _terminate_direct(pid, tree):
+        return True, text or "direct"
     lowered = text.lower()
     if "access is denied" in lowered or "拒绝访问" in text or "access denied" in lowered:
         return False, "ACCESS_DENIED"
     if "not found" in lowered or "没有找到" in text or "找不到" in text:
         return True, text
-    return False, text or f"taskkill 退出码 {result.returncode}"
+    return False, text or "taskkill 执行失败"
 
 
 @register

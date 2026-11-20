@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from backend.conditions import truthy
 from backend.node_base import BaseNode, PortSpec, register
 
 
@@ -21,12 +22,6 @@ def _pick(value: Any, path: str) -> Any:
         else:
             return None
     return current
-
-
-def _truthy(value: Any) -> bool:
-    if isinstance(value, str):
-        return value.strip().lower() not in {"", "0", "false", "no", "null", "none"}
-    return bool(value)
 
 
 @register
@@ -72,7 +67,7 @@ class ConditionNode(BaseNode):
         case_sensitive = bool(self.params.get("case_sensitive", False))
 
         if operator == "truthy":
-            result = _truthy(value)
+            result = truthy(value)
         elif operator in {"equals", "not_equals"}:
             left, right = self._compare_values(value, target, case_sensitive)
             result = left == right

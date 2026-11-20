@@ -1,6 +1,7 @@
 /* 独立页面：节点库、模板库与运行记录。 */
 
 import { CATEGORIES, categoryClass, formatDateTime, formatDuration, truncate } from './model.js';
+import { VirtualNodeGrid } from './virtual.js';
 
 const STATUS_TEXT = {
   queued: '排队',
@@ -40,6 +41,8 @@ export class NodeLibraryPage {
     this.filterRoot = document.getElementById('node-category-filter');
     this.term = '';
     this.category = '全部';
+    this.lastFilterKey = '';
+    this.grid = null;
     this.runtimeEl = document.getElementById('node-runtime');
     this.bind();
     this.store.on('manifests', () => this.render());
@@ -116,25 +119,45 @@ export class NodeLibraryPage {
       return `${item.name} ${item.description} ${item.id} ${category}`.toLowerCase().includes(term);
     });
     if (!visible.length) {
+      this.grid?.destroy();
+      this.grid = null;
       this.root.replaceChildren(el('div', 'empty-state', term ? '没有匹配的节点。' : '还没有可用节点。检查插件目录后重新扫描。'));
       return;
     }
     const order = [...CATEGORIES.filter((category) => category !== '其他'), '其他'];
-    const groups = [];
+    const sections = [];
     for (const category of order) {
       const items = visible
         .filter((item) => (item.category || '其他') === category)
         .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN'));
-      if (!items.length) continue;
-      const section = el('section', `library-group ${categoryClass(category)}`);
-      const head = el('div', 'library-group-head');
-      head.append(el('h2', '', category), el('span', '', `${items.length} 个节点`));
-      const grid = el('div', 'library-grid');
-      grid.append(...items.map((manifest) => this.card(manifest, category)));
-      section.append(head, grid);
-      groups.push(section);
+      if (items.length) sections.push({ category, nodes: items });
     }
-    this.root.replaceChildren(...groups);
+    if (!this.grid) {
+      this.grid = new VirtualNodeGrid({
+        container: this.root,
+        scroller: document.getElementById('view-nodes'),
+        renderBlock: (item) => this.block(item),
+      });
+    }
+    const filterKey = `${this.category}\\u0000${term}`;
+    const resetScroll = filterKey !== this.lastFilterKey;
+    this.lastFilterKey = filterKey;
+    this.grid.setSections(sections, { resetScroll });
+  }
+
+  block(item) {
+    if (item.kind === 'header') {
+      const head = el('div', 'library-group-head');
+      head.append(el('h2', '', item.category), el('span', '', `${item.count} 个节点`));
+      const group = el('div', `library-group ${categoryClass(item.category)}`);
+      head.style.paddingTop = item.first ? '0px' : '26px';
+      group.append(head);
+      return group;
+    }
+    const row = el('div', 'library-row');
+    row.style.setProperty('--library-cols', String(item.columns));
+    for (const manifest of item.nodes) row.append(this.card(manifest, item.category));
+    return row;
   }
 
   card(manifest, category) {

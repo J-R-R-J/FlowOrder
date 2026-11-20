@@ -85,7 +85,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                     "version": __version__,
                     "ts": now_iso(),
                     "meta": ctx.meta(),
-                    "nodes": ctx.registry.manifests(),
+                    "nodes": ctx.loader.manifests(),
                     "plugins": ctx.loader.describe(),
                     "runs": ctx.runs.list(10),
                     "config": ctx.config.model_dump(),

@@ -1,7 +1,7 @@
 {
   "id": "code",
   "name": "代码 / 脚本",
-  "description": "执行 Python、PowerShell 或 CMD 脚本，弥补可视化节点无法覆盖的逻辑；脚本以当前用户权限在本机运行。",
+  "description": "执行 Python、PowerShell 或 CMD 脚本，弥补可视化节点无法覆盖的逻辑；脚本在受限 Job 沙箱中运行（内存/进程数/CPU 时间上限、超时与输出截断、清理后的环境变量）。",
   "category": "数据",
   "icon": "</>",
   "version": "0.3.0",

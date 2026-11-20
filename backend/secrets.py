@@ -48,7 +48,7 @@ def _dpapi_available() -> bool:
     return sys.platform == "win32"
 
 
-def _protect(data: bytes) -> bytes:
+def _dpapi(data: bytes, *, decrypt: bool) -> bytes:
     if not _dpapi_available():
         raise SecretError("当前平台没有可用的系统密钥保护，请改用环境变量")
     crypt32 = ctypes.windll.crypt32
@@ -56,44 +56,35 @@ def _protect(data: bytes) -> bytes:
     input_blob = _blob(data)
     output_blob = _DataBlob()
     flags = 0x1  # CRYPTPROTECT_UI_FORBIDDEN
-    if not crypt32.CryptProtectData(
-        ctypes.byref(input_blob),
-        "FlowOrder secret",
-        None,
-        None,
-        None,
-        flags,
-        ctypes.byref(output_blob),
-    ):
-        raise SecretError(f"DPAPI 加密失败：{ctypes.GetLastError()}")
+    if decrypt:
+        ok = crypt32.CryptUnprotectData(
+            ctypes.byref(input_blob), None, None, None, None, flags, ctypes.byref(output_blob)
+        )
+    else:
+        ok = crypt32.CryptProtectData(
+            ctypes.byref(input_blob),
+            "FlowOrder secret",
+            None,
+            None,
+            None,
+            flags,
+            ctypes.byref(output_blob),
+        )
+    if not ok:
+        action = "解密" if decrypt else "加密"
+        raise SecretError(f"DPAPI {action}失败：{ctypes.GetLastError()}")
     try:
         return ctypes.string_at(output_blob.pbData, output_blob.cbData)
     finally:
         kernel32.LocalFree(output_blob.pbData)
+
+
+def _protect(data: bytes) -> bytes:
+    return _dpapi(data, decrypt=False)
 
 
 def _unprotect(data: bytes) -> bytes:
-    if not _dpapi_available():
-        raise SecretError("当前平台没有可用的系统密钥保护，请改用环境变量")
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
-    input_blob = _blob(data)
-    output_blob = _DataBlob()
-    flags = 0x1
-    if not crypt32.CryptUnprotectData(
-        ctypes.byref(input_blob),
-        None,
-        None,
-        None,
-        None,
-        flags,
-        ctypes.byref(output_blob),
-    ):
-        raise SecretError(f"DPAPI 解密失败：{ctypes.GetLastError()}")
-    try:
-        return ctypes.string_at(output_blob.pbData, output_blob.cbData)
-    finally:
-        kernel32.LocalFree(output_blob.pbData)
+    return _dpapi(data, decrypt=True)
 
 
 class SecretStore:

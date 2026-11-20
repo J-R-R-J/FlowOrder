@@ -1,7 +1,7 @@
 {
   "id": "network_check",
   "name": "网络检测",
-  "description": "检测 HTTP 状态、TCP 端口或 DNS 解析；HTTP 检测会遵循设置中的代理。",
+  "description": "检测 HTTP 状态、TCP 端口或 DNS 解析；所有检测共享 SSRF 内网拦截，只允许公网目标。",
   "category": "网络",
   "icon": "◎",
   "version": "0.2.0",

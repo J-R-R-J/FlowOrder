@@ -5,18 +5,7 @@ from typing import Any
 
 from backend.knowledge import search_documents
 from backend.node_base import BaseNode, PortSpec, register
-from backend.node_utils import render_template
-
-
-def _input_text(inputs: dict[str, Any]) -> str:
-    value = inputs.get("input")
-    if isinstance(value, str):
-        return value
-    if isinstance(value, dict):
-        for key in ("text", "content", "message", "query", "result"):
-            if key in value and isinstance(value[key], str):
-                return value[key]
-    return json.dumps(value, ensure_ascii=False) if value is not None else ""
+from backend.node_utils import input_text, render_template
 
 
 @register
@@ -52,7 +41,7 @@ class KnowledgeSearchNode(BaseNode):
         template = str(self.params.get("query") or "")
         query = render_template(template, inputs).strip() if template.strip() else ""
         if not query or ("{{" in template and query == template.strip()):
-            query = _input_text(inputs).strip()
+            query = input_text(inputs, ("text", "content", "message", "query", "result")).strip()
         collection = render_template(str(self.params.get("collection") or ""), inputs).strip()
         results = search_documents(
             paths,

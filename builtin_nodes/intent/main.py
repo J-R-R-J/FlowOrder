@@ -4,34 +4,7 @@ import json
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
-from backend.node_utils import parse_json, pick_path, render_template
-
-
-def _extract_json(text: str) -> Any:
-    try:
-        return json.loads(text)
-    except ValueError:
-        pass
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        try:
-            return json.loads("\n".join(lines).strip())
-        except ValueError:
-            pass
-    for opener, closer in (("{", "}"), ("[", "]")):
-        start = text.find(opener)
-        end = text.rfind(closer)
-        if start != -1 and end > start:
-            try:
-                return json.loads(text[start : end + 1])
-            except ValueError:
-                continue
-    return None
+from backend.node_utils import extract_json, parse_json, pick_path, render_template
 
 
 def _input_text(inputs: dict[str, Any], field: str = "") -> str:
@@ -185,7 +158,7 @@ class IntentNode(BaseNode):
             response_format="json",
             timeout=float(self.params.get("timeout") or 60),
         )
-        parsed = _extract_json(result["text"]) or {}
+        parsed = extract_json(result["text"]) or {}
         if isinstance(parsed, list) and parsed:
             parsed = parsed[0]
         if not isinstance(parsed, dict):

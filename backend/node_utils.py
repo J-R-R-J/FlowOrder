@@ -53,6 +53,21 @@ def render_template(text: str, inputs: dict[str, Any], item: Any = None) -> str:
     return _PATH_TOKEN.sub(replace, str(text or ""))
 
 
+def input_text(
+    inputs: dict[str, Any],
+    keys: tuple[str, ...] = ("text", "content", "message", "result"),
+) -> str:
+    """从上游 input 里提取一段文本；字典按常见字段名取值，兜底 JSON。"""
+    value = inputs.get("input")
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in keys:
+            if key in value and isinstance(value[key], str):
+                return value[key]
+    return json.dumps(value, ensure_ascii=False) if value is not None else ""
+
+
 def parse_list(value: Any) -> list[Any]:
     if isinstance(value, list):
         return value
@@ -81,3 +96,31 @@ def parse_json(text: Any, default: Any = None) -> Any:
         return json.loads(str(text))
     except (ValueError, TypeError):
         return default
+
+
+def extract_json(text: str) -> Any:
+    """从模型输出里尽量提取 JSON：纯 JSON、``` 代码块、首个 {...}/[...] 片段。"""
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        try:
+            return json.loads("\n".join(lines).strip())
+        except ValueError:
+            pass
+    for opener, closer in (("{", "}"), ("[", "]")):
+        start = text.find(opener)
+        end = text.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start : end + 1])
+            except ValueError:
+                continue
+    return None
