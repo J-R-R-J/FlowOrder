@@ -1,0 +1,22 @@
+{
+  "id": "window_list",
+  "name": "窗口列表",
+  "description": "只读枚举当前桌面的可见窗口（标题、PID、矩形），用于选择目标窗口；不做任何窗口操作。",
+  "category": "工具",
+  "icon": "▦",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "WindowListNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "触发"}],
+  "output_ports": [
+    {"name": "windows", "type": "array", "label": "窗口列表"},
+    {"name": "count", "type": "integer", "label": "数量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "limit": {"type": "integer", "title": "最多窗口数", "default": 200}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}

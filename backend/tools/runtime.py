@@ -23,6 +23,7 @@ _SPECS: dict[str, dict[str, Any]] = {
     "write_file": {"risk": "write", "description": "写入/覆盖工作区文本文件（1MB 上限）"},
     "edit_file": {"risk": "write", "description": "把唯一出现的文本替换一次"},
     "run_command": {"risk": "high", "description": "执行白名单绝对路径命令（需审批）"},
+    "skill": {"risk": "read", "description": "读取内置节点的使用指南（guide.md）"},
 }
 
 
@@ -99,6 +100,10 @@ class ToolRuntime:
                 timeout=_float(args.get("timeout")),
                 stdin_text=str(args.get("stdin_text") or ""),
             )
+        if name == "skill":
+            from .skills import read_skill
+
+            return read_skill(str(args.get("name") or ""))
         raise ToolDenied(f"未知工具：{name}")
 
     @staticmethod
@@ -113,6 +118,8 @@ class ToolRuntime:
             return {"count": result.get("count")}
         if name == "run_command":
             return {"exit_code": result.get("exit_code")}
+        if name == "skill":
+            return {"name": result.get("name"), "bytes": result.get("bytes")}
         return {}
 
     def _audit(self, name: str, args: dict[str, Any], outcome: str, detail: dict[str, Any]) -> None:

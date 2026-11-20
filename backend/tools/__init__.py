@@ -13,6 +13,7 @@ from .command import run_command
 from .files import glob_files, grep_files, read_file
 from .policy import ToolDenied, ToolPolicy
 from .runtime import ToolRuntime
+from .skills import list_skills, read_skill
 from .write import edit_file, write_file
 
 __all__ = [
@@ -24,7 +25,9 @@ __all__ = [
     "edit_file",
     "glob_files",
     "grep_files",
+    "list_skills",
     "read_file",
+    "read_skill",
     "run_command",
     "write_file",
 ]
