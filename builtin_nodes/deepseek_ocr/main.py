@@ -33,6 +33,7 @@ class DeepSeekOcrNode(BaseNode):
             "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
             "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
             "timeout": {"type": "number", "title": "超时（秒）", "default": 180},
+            "max_pages": {"type": "integer", "title": "最大页数", "default": 1000},
         },
     }
 
@@ -55,6 +56,7 @@ class DeepSeekOcrNode(BaseNode):
             base_url=str(self.params.get("base_url") or ""),
             purpose=str(self.params.get("purpose") or "text_recognition"),
             timeout=float(self.params.get("timeout") or 180),
+            max_pages=max(1, int(self.params.get("max_pages") or 1000)),
         )
         pages = data.get("pages") if isinstance(data.get("pages"), list) else []
         context.log("", f"DeepSeek OCR {len(pages)} 页", "info")

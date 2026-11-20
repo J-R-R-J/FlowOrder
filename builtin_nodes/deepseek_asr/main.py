@@ -24,6 +24,7 @@ class DeepSeekAsrNode(BaseNode):
             "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
             "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
             "timeout": {"type": "number", "title": "超时（秒）", "default": 120},
+            "max_minutes": {"type": "number", "title": "最大音频时长（分钟）", "default": 60},
         },
     }
 
@@ -46,6 +47,7 @@ class DeepSeekAsrNode(BaseNode):
             base_url=str(self.params.get("base_url") or ""),
             language=str(self.params.get("language") or ""),
             timeout=float(self.params.get("timeout") or 120),
+            max_seconds=max(1.0, float(self.params.get("max_minutes") or 60) * 60),
         )
         text = str(data.get("text") or data.get("transcript") or "")
         context.log("", f"DeepSeek ASR {len(text)} 字符", "info")

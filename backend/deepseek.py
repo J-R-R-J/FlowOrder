@@ -182,10 +182,17 @@ def speech_to_text(
     base_url: str = "",
     language: str = "",
     timeout: float = 120.0,
+    max_seconds: float = 3600.0,
 ) -> dict[str, Any]:
+    from .media import wav_duration_seconds
     from .safe_path import read_bytes
 
     raw = read_bytes(path, max_bytes=100 * 1024 * 1024)
+    duration = wav_duration_seconds(raw)
+    if duration is not None and duration > max_seconds:
+        raise DeepSeekError(
+            f"音频时长 {duration:.0f}s 超过上限 {max_seconds:.0f}s"
+        )
     return post_multipart(
         "/v1/tools/asr",
         {"language": language} if language else {},
@@ -226,11 +233,16 @@ def ocr_file(
     base_url: str = "",
     purpose: str = "text_recognition",
     timeout: float = 180.0,
+    max_pages: int = 1000,
 ) -> dict[str, Any]:
+    from .media import pdf_page_count
     from .safe_path import read_bytes
     from .upload_guard import detect
 
     raw = read_bytes(path, max_bytes=100 * 1024 * 1024)
+    pages = pdf_page_count(raw)
+    if pages is not None and pages > max_pages:
+        raise DeepSeekError(f"PDF 页数 {pages} 超过上限 {max_pages}")
     detected = detect(raw)
     if raw.startswith(b"MZ") or raw.startswith(b"\x7fELF"):
         raise DeepSeekError("拒绝上传可执行文件")
