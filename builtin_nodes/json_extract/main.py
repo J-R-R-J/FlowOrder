@@ -7,6 +7,20 @@ from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import parse_json, pick_path
 
 
+def _payload(inputs: dict[str, Any], params: dict[str, Any]) -> Any:
+    payload = inputs.get("input")
+    raw_extra = str(params.get("json_text") or "").strip()
+    if raw_extra:
+        return parse_json(raw_extra, payload)
+    if isinstance(payload, str) and payload.strip()[:1] in "[{":
+        return parse_json(payload, payload)
+    return payload
+
+
+def _render_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
+
+
 @register
 class JsonExtractNode(BaseNode):
     type_name = "json_extract"
@@ -30,17 +44,12 @@ class JsonExtractNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        payload = inputs.get("input")
-        raw_extra = str(self.params.get("json_text") or "").strip()
-        if raw_extra:
-            payload = parse_json(raw_extra, payload)
-        elif isinstance(payload, str) and payload.strip()[:1] in "[{":
-            payload = parse_json(payload, payload)
+        payload = _payload(inputs, self.params)
         path = str(self.params.get("path") or "").strip()
         value = pick_path(payload, path, None) if path else payload
         found = value is not None
         if not found:
             value = self.params.get("default", "")
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
+        text = _render_text(value)
         context.log("", f"提取 {path or '输入'} → {'命中' if found else '使用默认值'}", "info")
         return {"value": value, "text": text, "found": found}

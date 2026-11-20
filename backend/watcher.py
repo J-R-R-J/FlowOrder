@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
@@ -18,13 +19,20 @@ from .loader import PluginLoader
 log = logging.getLogger("floworder.watcher")
 
 
-def _signature(plugin_dir: Path) -> tuple[tuple[str, int, int], ...]:
-    items: list[tuple[str, int, int]] = []
+def _signature(plugin_dir: Path) -> tuple[tuple[str, int, int, str], ...]:
+    items: list[tuple[str, int, int, str]] = []
     try:
         for path in sorted(plugin_dir.rglob("*")):
             if path.is_file() and path.suffix in {".py", ".json"}:
                 stat = path.stat()
-                items.append((str(path.relative_to(plugin_dir)), stat.st_mtime_ns, stat.st_size))
+                # mtime 在同一秒内、文件大小不变时不可靠；小文件直接算摘要。
+                if stat.st_size <= 1024 * 1024:
+                    digest = hashlib.sha1(path.read_bytes()).hexdigest()
+                else:
+                    digest = f"{stat.st_mtime_ns}:{stat.st_size}"
+                items.append(
+                    (str(path.relative_to(plugin_dir)), stat.st_mtime_ns, stat.st_size, digest)
+                )
     except OSError:
         return tuple(items)
     return tuple(items)
@@ -43,7 +51,7 @@ class PluginWatcher:
         self.interval = interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._baseline: dict[str, tuple[tuple[str, int, int], ...]] = {}
+        self._baseline: dict[str, tuple[tuple[str, int, int, str], ...]] = {}
 
     def _dirs(self) -> dict[str, Path]:
         result: dict[str, Path] = {}
@@ -52,7 +60,7 @@ class PluginWatcher:
                 result[plugin_id] = record.path
         return result
 
-    def _snapshot(self) -> dict[str, tuple[tuple[str, int, int], ...]]:
+    def _snapshot(self) -> dict[str, tuple[tuple[str, int, int, str], ...]]:
         return {
             plugin_id: _signature(path) for plugin_id, path in self._dirs().items()
         }
@@ -76,31 +84,42 @@ class PluginWatcher:
 
     def _loop(self) -> None:
         while not self._stop.wait(self.interval):
-            try:
-                current = self._snapshot()
-            except Exception as exc:  # pragma: no cover - 文件系统抖动
-                log.debug("热重载扫描失败：%s", exc)
-                continue
-            changed = [
-                plugin_id
-                for plugin_id, signature in current.items()
-                if self._baseline.get(plugin_id) != signature
-            ]
-            removed = [pid for pid in self._baseline if pid not in current]
-            if not changed and not removed:
-                continue
-            # 防抖：给编辑器保存/编译留出时间
-            if self._stop.wait(0.6):
+            if self._tick():
                 return
-            current = self._snapshot()
-            for plugin_id in changed:
-                if self._stop.is_set():
-                    return
-                log.info("检测到插件变更：%s", plugin_id)
-                result = self.loader.reload(plugin_id)
-                if self.on_reload is not None:
-                    try:
-                        self.on_reload(plugin_id, result)
-                    except Exception:
-                        log.exception("热重载回调失败")
-            self._baseline = self._snapshot()
+
+    def _safe_snapshot(self):
+        try:
+            return self._snapshot()
+        except Exception as exc:  # pragma: no cover - 文件系统抖动
+            log.debug("热重载扫描失败：%s", exc)
+            return None
+
+    def _tick(self) -> bool:
+        """扫描一轮；返回 True 表示收到停止信号。"""
+        current = self._safe_snapshot()
+        if current is None:
+            return False
+        changed = [
+            plugin_id
+            for plugin_id, signature in current.items()
+            if self._baseline.get(plugin_id) != signature
+        ]
+        removed = [pid for pid in self._baseline if pid not in current]
+        if not changed and not removed:
+            return False
+        # 防抖：给编辑器保存/编译留出时间
+        if self._stop.wait(0.6):
+            return True
+        current = self._snapshot()
+        for plugin_id in changed:
+            if self._stop.is_set():
+                return True
+            log.info("检测到插件变更：%s", plugin_id)
+            result = self.loader.reload(plugin_id)
+            if self.on_reload is not None:
+                try:
+                    self.on_reload(plugin_id, result)
+                except Exception:
+                    log.exception("热重载回调失败")
+        self._baseline = self._snapshot()
+        return False

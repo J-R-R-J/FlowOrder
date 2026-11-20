@@ -19,6 +19,27 @@ def _default_input(inputs: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _resolve_model(params: dict[str, Any], config: Any, provider: Any) -> str:
+    model = str(params.get("model") or "").strip()
+    if model:
+        return model
+    default_model = config.agent.default_model.strip()
+    if default_model and config.agent.default_provider != provider.id:
+        default_model = ""
+    model = default_model or (provider.models[0] if provider.models else "")
+    if not model:
+        raise ValueError("请填写模型名称")
+    return model
+
+
+def _prepare_prompt(params: dict[str, Any], inputs: dict[str, Any], batch: bool) -> str:
+    raw_prompt = str(params.get("prompt") or "")
+    if batch and raw_prompt.strip() in {"", "{{input.text}}", "{{input}}"}:
+        raw_prompt = "{{item}}"
+    prompt = render_template(raw_prompt, inputs)
+    return prompt if prompt.strip() else _default_input(inputs).strip()
+
+
 @register
 class AgentModelNode(BaseNode):
     type_name = "agent_model"
@@ -81,7 +102,7 @@ class AgentModelNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        from backend.providers import PROVIDER_BY_ID, chat, get_provider
+        from backend.providers import get_provider
 
         services = getattr(context, "services", {}) or {}
         config = services.get("config")
@@ -91,101 +112,46 @@ class AgentModelNode(BaseNode):
 
         provider_id = str(self.params.get("provider") or config.agent.default_provider or "deepseek")
         provider = get_provider(provider_id)
-        model = str(self.params.get("model") or "").strip()
-        if not model:
-            default_model = config.agent.default_model.strip()
-            if default_model and config.agent.default_provider != provider.id:
-                default_model = ""
-            model = default_model or (provider.models[0] if provider.models else "")
-        if not model:
-            raise ValueError("请填写模型名称")
-
-        system_prompt = render_template(str(self.params.get("system_prompt") or ""), inputs)
-        raw_prompt = str(self.params.get("prompt") or "")
-        if bool(self.params.get("batch", False)) and raw_prompt.strip() in {"", "{{input.text}}", "{{input}}"}:
-            raw_prompt = "{{item}}"
-        prompt = render_template(raw_prompt, inputs)
-        if not prompt.strip():
-            prompt = _default_input(inputs).strip()
+        model = _resolve_model(self.params, config, provider)
+        batch = bool(self.params.get("batch", False))
+        prompt = _prepare_prompt(self.params, inputs, batch)
         attachments = self._attachments(inputs, services, context)
         if not prompt and not attachments:
             raise ValueError("提示词为空：请填写用户提示词，或连接上游输出")
 
-        temperature = max(0.0, min(2.0, float(self.params.get("temperature", 0.7))))
-        max_tokens = max(1, min(65536, int(self.params.get("max_tokens") or config.agent.max_output_tokens)))
-        reasoning = str(self.params.get("reasoning_effort") or "auto")
-        response_format = str(self.params.get("response_format") or "text")
-        timeout = float(self.params.get("timeout") or config.network.request_timeout)
-        batch = bool(self.params.get("batch", False))
+        settings = self._settings(config)
         history = self._history(inputs) if self.params.get("use_history", False) else []
         user_content, attachment_meta = self._user_content(prompt, attachments)
+        system_prompt = render_template(str(self.params.get("system_prompt") or ""), inputs)
 
         if not batch:
-            result = chat(
-                provider_id=provider_id,
-                model=model,
-                messages=self._messages(system_prompt, user_content, history),
-                config=config,
-                store=secrets,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                reasoning_effort=reasoning,
-                response_format=response_format,
-                timeout=timeout,
+            result = self._call(
+                provider_id,
+                model,
+                self._messages(system_prompt, user_content, history),
+                config,
+                secrets,
+                settings,
             )
-            parsed = extract_json(result["text"]) if response_format == "json" else None
-            context.log(
-                "",
-                f"{provider.name} · {result['model']} → {result['elapsed_ms']} ms"
-                + (f"，{len(result['text'])} 字" if result["text"] else "")
-                + (f"，{len(attachment_meta)} 个附件" if attachment_meta else ""),
-                "info",
-            )
-            return {
-                "text": result["text"],
-                "json": parsed,
-                "reasoning": result["reasoning"],
-                "usage": result["usage"],
-                "provider": result["provider"],
-                "model": result["model"],
-                "elapsed_ms": result["elapsed_ms"],
-                "attachments": attachment_meta,
-            }
+            return self._single(result, settings, provider, attachment_meta, context)
 
-        raw_items = pick_path(inputs, str(self.params.get("batch_field") or "items"))
-        if raw_items is None:
-            raw_items = inputs.get("input")
-        if isinstance(raw_items, dict):
-            raw_items = raw_items.get("items", [raw_items])
-        if not isinstance(raw_items, list):
-            raw_items = [raw_items]
-        if len(raw_items) > 50:
-            raise ValueError("批量模式单次最多 50 项，请先在上游过滤")
+        raw_items = self._batch_items(inputs)
         results = []
         for index, item in enumerate(raw_items):
             context.check_cancelled()
             item_prompt = render_template(str(self.params.get("prompt") or "{{item}}"), inputs, item)
             item_content, _ = self._user_content(item_prompt, attachments)
-            result = chat(
-                provider_id=provider_id,
-                model=model,
-                messages=self._messages(system_prompt, item_content, history),
-                config=config,
-                store=secrets,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                reasoning_effort=reasoning,
-                response_format=response_format,
-                timeout=timeout,
+            result = self._call(
+                provider_id,
+                model,
+                self._messages(system_prompt, item_content, history),
+                config,
+                secrets,
+                settings,
             )
-            parsed = extract_json(result["text"]) if response_format == "json" else None
+            parsed = extract_json(result["text"]) if settings["response_format"] == "json" else None
             results.append(
-                {
-                    "index": index,
-                    "text": result["text"],
-                    "json": parsed,
-                    "usage": result["usage"],
-                }
+                {"index": index, "text": result["text"], "json": parsed, "usage": result["usage"]}
             )
             context.log("", f"批量 {index + 1}/{len(raw_items)} 完成", "debug")
         return {
@@ -197,6 +163,64 @@ class AgentModelNode(BaseNode):
             "model": model,
             "attachments": attachment_meta,
         }
+
+    def _settings(self, config: Any) -> dict[str, Any]:
+        return {
+            "temperature": max(0.0, min(2.0, float(self.params.get("temperature", 0.7)))),
+            "max_tokens": max(
+                1,
+                min(65536, int(self.params.get("max_tokens") or config.agent.max_output_tokens)),
+            ),
+            "reasoning_effort": str(self.params.get("reasoning_effort") or "auto"),
+            "response_format": str(self.params.get("response_format") or "text"),
+            "timeout": float(self.params.get("timeout") or config.network.request_timeout),
+        }
+
+    @staticmethod
+    def _call(provider_id, model, messages, config, secrets, settings):
+        from backend.providers import chat
+
+        return chat(
+            provider_id=provider_id,
+            model=model,
+            messages=messages,
+            config=config,
+            store=secrets,
+            **settings,
+        )
+
+    @staticmethod
+    def _single(result, settings, provider, attachment_meta, context) -> dict[str, Any]:
+        parsed = extract_json(result["text"]) if settings["response_format"] == "json" else None
+        context.log(
+            "",
+            f"{provider.name} · {result['model']} → {result['elapsed_ms']} ms"
+            + (f"，{len(result['text'])} 字" if result["text"] else "")
+            + (f"，{len(attachment_meta)} 个附件" if attachment_meta else ""),
+            "info",
+        )
+        return {
+            "text": result["text"],
+            "json": parsed,
+            "reasoning": result["reasoning"],
+            "usage": result["usage"],
+            "provider": result["provider"],
+            "model": result["model"],
+            "elapsed_ms": result["elapsed_ms"],
+            "attachments": attachment_meta,
+        }
+
+    def _batch_items(self, inputs: dict[str, Any]) -> list[Any]:
+        raw_items = pick_path(inputs, str(self.params.get("batch_field") or "items"))
+        if raw_items is None:
+            raw_items = inputs.get("input")
+        if isinstance(raw_items, dict):
+            raw_items = raw_items.get("items", [raw_items])
+        if not isinstance(raw_items, list):
+            raw_items = [raw_items]
+        if len(raw_items) > 50:
+            raise ValueError("批量模式单次最多 50 项，请先在上游过滤")
+        return raw_items
 
     @staticmethod
     def _history(inputs: dict[str, Any]) -> list[dict[str, Any]]:

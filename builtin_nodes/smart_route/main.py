@@ -135,8 +135,6 @@ class SmartRouteNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        from backend.providers import ProviderError, chat
-
         services = getattr(context, "services", {}) or {}
         config = services.get("config")
         secrets = services.get("secrets")
@@ -149,6 +147,31 @@ class SmartRouteNode(BaseNode):
         if not prompt:
             raise ValueError("提示词为空：请填写用户提示词，或连接上游输出")
 
+        default_provider, default_model = self._defaults(config)
+        candidates = self._candidates(inputs, default_provider, default_model)
+        decision = self._decide(prompt, candidates, config, secrets, context)
+        context.log(
+            "",
+            f"路由到 {decision['provider']} / {decision['model']}（{decision['reason']}）",
+            "info",
+        )
+        messages = self._build_messages(inputs, prompt)
+        attempts = self._attempts(decision, candidates, default_provider, default_model)
+        chosen, result = self._invoke(attempts, messages, config, secrets, context)
+        if chosen is not decision:
+            decision = {**decision, "fallback": True}
+        parsed = _extract_json(result["text"]) if self.params.get("response_format") == "json" else None
+        return {
+            "text": result["text"],
+            "json": parsed,
+            "decision": {**decision, "actual_provider": result["provider"], "actual_model": result["model"]},
+            "usage": result["usage"],
+            "provider": result["provider"],
+            "model": result["model"],
+            "elapsed_ms": result["elapsed_ms"],
+        }
+
+    def _defaults(self, config: Any) -> tuple[str, str]:
         default_provider = str(config.agent.default_provider or "deepseek")
         default_model = str(config.agent.default_model or "").strip()
         if not default_model:
@@ -159,22 +182,26 @@ class SmartRouteNode(BaseNode):
                 default_model = models[0] if models else ""
             except ValueError:
                 default_model = ""
+        return default_provider, default_model
+
+    def _candidates(self, inputs, default_provider: str, default_model: str) -> list[dict[str, str]]:
         candidates = _parse_candidates(inputs.get("models"), default_provider)
         if not candidates:
             candidates = _parse_candidates(str(self.params.get("candidates") or ""), default_provider)
         if not candidates:
-            candidates = [{"provider": default_provider, "model": default_model, "label": default_model or default_provider}]
+            candidates = [
+                {
+                    "provider": default_provider,
+                    "model": default_model,
+                    "label": default_model or default_provider,
+                }
+            ]
         candidates = [item for item in candidates if item.get("model")]
         if not candidates:
             raise ValueError("没有可用的候选模型，请填写候选列表或设置默认模型")
+        return candidates
 
-        decision = self._decide(prompt, candidates, config, secrets, context)
-        context.log(
-            "",
-            f"路由到 {decision['provider']} / {decision['model']}（{decision['reason']}）",
-            "info",
-        )
-
+    def _build_messages(self, inputs, prompt: str) -> list[dict[str, Any]]:
         system_prompt = render_template(str(self.params.get("system_prompt") or ""), inputs)
         history = inputs.get("history") if isinstance(inputs.get("history"), list) else []
         messages = []
@@ -183,16 +210,25 @@ class SmartRouteNode(BaseNode):
         if history:
             messages.extend(item for item in history if isinstance(item, dict))
         messages.append({"role": "user", "content": prompt})
+        return messages
 
+    def _attempts(self, decision, candidates, default_provider: str, default_model: str):
         attempts: list[dict[str, str]] = [decision]
         fallback_provider = str(self.params.get("fallback_provider") or "").strip()
         fallback_model = str(self.params.get("fallback_model") or "").strip()
         if fallback_provider and fallback_model:
             attempts.append({"provider": fallback_provider, "model": fallback_model, "reason": "兜底"})
         if default_provider and default_model:
-            attempts.append({"provider": default_provider, "model": default_model, "reason": "默认模型兜底"})
+            attempts.append(
+                {"provider": default_provider, "model": default_model, "reason": "默认模型兜底"}
+            )
         for item in candidates:
             attempts.append({**item, "reason": "候选兜底"})
+        return attempts
+
+    def _invoke(self, attempts, messages, config, secrets, context):
+        from backend.providers import ProviderError, chat
+
         seen: set[tuple[str, str]] = set()
         last_error: Exception | None = None
         for item in attempts:
@@ -215,20 +251,13 @@ class SmartRouteNode(BaseNode):
                 )
             except (ProviderError, ValueError, RuntimeError) as exc:
                 last_error = exc
-                context.log("", f"{item['provider']} / {item['model']} 调用失败，尝试下一个：{exc}", "warning")
+                context.log(
+                    "",
+                    f"{item['provider']} / {item['model']} 调用失败，尝试下一个：{exc}",
+                    "warning",
+                )
                 continue
-            parsed = _extract_json(result["text"]) if self.params.get("response_format") == "json" else None
-            if item is not decision:
-                decision = {**decision, "fallback": True}
-            return {
-                "text": result["text"],
-                "json": parsed,
-                "decision": {**decision, "actual_provider": result["provider"], "actual_model": result["model"]},
-                "usage": result["usage"],
-                "provider": result["provider"],
-                "model": result["model"],
-                "elapsed_ms": result["elapsed_ms"],
-            }
+            return item, result
         raise RuntimeError(f"所有候选模型都调用失败：{last_error}")
 
     def _decide(self, prompt: str, candidates: list[dict[str, str]], config: Any, secrets: Any, context: Any) -> dict[str, Any]:
