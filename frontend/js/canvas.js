@@ -380,6 +380,7 @@ export class Canvas {
     this.nodesLayer.addEventListener('pointerdown', (event) => this.onNodePointerDown(event));
     this.edgeLayer.addEventListener('pointerdown', (event) => this.onEdgePointerDown(event));
     this.canvas.addEventListener('pointerdown', (event) => this.onCanvasPointerDown(event));
+    this.canvas.addEventListener('dblclick', (event) => this.openPalette(event));
     this.canvas.addEventListener('contextmenu', (event) => event.preventDefault());
     this.canvas.addEventListener(
       'wheel',
@@ -654,8 +655,166 @@ export class Canvas {
   // ------------------------------------------------------------------
   // 视图操作
   // ------------------------------------------------------------------
-  clientToWorld(clientX, clientY) {
-    const rect = this.canvas.getBoundingClientRect();
+  recentNodeIds() {
+    try {
+      const data = JSON.parse(localStorage.getItem('floworder.recentNodes') || '[]');
+      return Array.isArray(data) ? data.filter((item) => typeof item === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  rememberNode(nodeId) {
+    const recent = [nodeId, ...this.recentNodeIds().filter((item) => item !== nodeId)].slice(0, 8);
+    try {
+      localStorage.setItem('floworder.recentNodes', JSON.stringify(recent));
+    } catch {
+      /* storage may be unavailable */
+    }
+  }
+
+  openPalette(event) {
+    if (event.target.closest('.node, .edge, .port')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const point = this.clientToWorld(event.clientX, event.clientY);
+    this.palettePoint = point;
+    if (!this.palette) this.buildPalette();
+    this.palette.classList.remove('hidden');
+    const width = 360;
+    const height = 420;
+    this.palette.style.left = `${Math.max(12, Math.min(event.clientX, window.innerWidth - width - 12))}px`;
+    this.palette.style.top = `${Math.max(12, Math.min(event.clientY, window.innerHeight - height - 12))}px`;
+    this.paletteInput.value = '';
+    this.paletteActive = 0;
+    this.renderPalette();
+    requestAnimationFrame(() => this.paletteInput.focus());
+  }
+
+  buildPalette() {
+    const palette = document.createElement('div');
+    palette.className = 'node-palette';
+    palette.addEventListener('pointerdown', (event) => event.stopPropagation());
+    const input = document.createElement('input');
+    input.className = 'node-palette-input';
+    input.type = 'search';
+    input.placeholder = '搜索节点，输入名称或 ID…';
+    input.setAttribute('aria-label', '搜索节点');
+    const list = document.createElement('div');
+    list.className = 'node-palette-list';
+    list.setAttribute('role', 'listbox');
+    const hint = document.createElement('div');
+    hint.className = 'node-palette-hint';
+    hint.textContent = '↑↓ 选择 · Enter 加入 · Esc 关闭';
+    palette.append(input, list, hint);
+    document.body.appendChild(palette);
+    this.palette = palette;
+    this.paletteInput = input;
+    this.paletteList = list;
+    input.addEventListener('input', () => {
+      this.paletteActive = 0;
+      this.renderPalette();
+    });
+    input.addEventListener('keydown', (event) => this.onPaletteKey(event));
+    document.addEventListener('pointerdown', (event) => {
+      if (!this.palette || this.palette.classList.contains('hidden')) return;
+      if (!this.palette.contains(event.target)) this.closePalette();
+    });
+  }
+
+  closePalette() {
+    this.palette?.classList.add('hidden');
+  }
+
+  paletteCandidates(term) {
+    const normalized = String(term || '').trim().toLowerCase();
+    const manifests = (this.store.state.manifests || []).filter(
+      (item) => item.loaded !== false && !(Array.isArray(item.missing) && item.missing.length),
+    );
+    const recent = this.recentNodeIds();
+    const rank = new Map(recent.map((id, index) => [id, index]));
+    const matched = manifests.filter((item) => {
+      if (!normalized) return true;
+      return `${item.name} ${item.description || ''} ${item.id} ${item.category || ''}`
+        .toLowerCase()
+        .includes(normalized);
+    });
+    matched.sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id) : 999;
+      const rb = rank.has(b.id) ? rank.get(b.id) : 999;
+      if (ra !== rb) return ra - rb;
+      return String(a.name).localeCompare(String(b.name), 'zh-CN');
+    });
+    return matched.slice(0, 20);
+  }
+
+  renderPalette() {
+    if (!this.palette) return;
+    const items = this.paletteCandidates(this.paletteInput.value);
+    this.paletteItems = items;
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'node-palette-empty';
+      empty.textContent = '没有匹配的节点';
+      this.paletteList.replaceChildren(empty);
+      return;
+    }
+    this.paletteActive = Math.min(this.paletteActive, items.length - 1);
+    const rows = items.map((item, index) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `node-palette-item${index === this.paletteActive ? ' active' : ''}`;
+      row.dataset.nodeType = item.id;
+      const icon = document.createElement('span');
+      icon.className = 'node-palette-icon';
+      icon.textContent = item.icon || '◆';
+      const text = document.createElement('span');
+      text.className = 'node-palette-text';
+      const name = document.createElement('strong');
+      name.textContent = item.name || item.id;
+      const meta = document.createElement('small');
+      meta.textContent = `${item.category || '其他'} · ${item.id}`;
+      text.append(name, meta);
+      row.append(icon, text);
+      row.addEventListener('click', () => this.addFromPalette(item.id));
+      return row;
+    });
+    this.paletteList.replaceChildren(...rows);
+  }
+
+  onPaletteKey(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.closePalette();
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const total = this.paletteItems?.length || 0;
+      if (!total) return;
+      this.paletteActive =
+        (this.paletteActive + (event.key === 'ArrowDown' ? 1 : -1) + total) % total;
+      this.renderPalette();
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const item = this.paletteItems?.[this.paletteActive];
+      if (item) this.addFromPalette(item.id);
+    }
+  }
+
+  addFromPalette(nodeId) {
+    const point = this.palettePoint || this.clientToWorld(
+      this.canvas.getBoundingClientRect().left + 200,
+      this.canvas.getBoundingClientRect().top + 200,
+    );
+    this.store.addNode(nodeId, point.x - 118, point.y - 50);
+    this.rememberNode(nodeId);
+    this.closePalette();
+  }
+
+  clientToWorld(clientX, clientY) {    const rect = this.canvas.getBoundingClientRect();
     const { x, y, zoom } = this.store.state.view;
     return {
       x: (clientX - rect.left - x) / zoom,
