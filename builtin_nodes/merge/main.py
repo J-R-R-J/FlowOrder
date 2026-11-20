@@ -5,6 +5,40 @@ from typing import Any
 from backend.node_base import BaseNode, PortSpec, register
 
 
+def _pairs(inputs: dict[str, Any]) -> list[tuple[str, Any]]:
+    pairs = [(key, value) for key, value in inputs.items() if key != "input"]
+    if "input" in inputs and not pairs:
+        return [("input", inputs["input"])]
+    return pairs
+
+
+def _merge_object(
+    pairs: list[tuple[str, Any]], include_key: bool
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    for key, value in pairs:
+        if isinstance(value, dict):
+            if include_key:
+                merged[key] = value
+            else:
+                merged.update(value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _merge(
+    mode: str, pairs: list[tuple[str, Any]], include_key: bool
+) -> tuple[Any, list[Any]]:
+    if mode == "last":
+        merged = pairs[-1][1] if pairs else None
+        return merged, [merged] if merged is not None else []
+    if mode == "object":
+        return _merge_object(pairs, include_key), list(pairs)
+    items = [value for _, value in pairs]
+    return items, items
+
+
 @register
 class MergeNode(BaseNode):
     type_name = "merge"
@@ -27,27 +61,9 @@ class MergeNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        pairs = [(key, value) for key, value in inputs.items() if key != "input"]
-        if "input" in inputs and not pairs:
-            pairs = [("input", inputs["input"])]
+        pairs = _pairs(inputs)
         mode = str(self.params.get("mode") or "array")
         include_key = bool(self.params.get("include_source_key", True))
-        if mode == "last":
-            merged = pairs[-1][1] if pairs else None
-            items = [merged] if merged is not None else []
-        elif mode == "object":
-            merged = {}
-            for key, value in pairs:
-                if isinstance(value, dict):
-                    if include_key:
-                        merged[key] = value
-                    else:
-                        merged.update(value)
-                else:
-                    merged[key] = value
-            items = list(pairs)
-        else:
-            items = [value for _, value in pairs]
-            merged = items
+        merged, items = _merge(mode, pairs, include_key)
         context.log("", f"合并 {len(pairs)} 路上游", "info")
         return {"merged": merged, "items": items, "count": len(items)}

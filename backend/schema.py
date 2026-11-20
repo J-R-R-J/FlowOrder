@@ -27,19 +27,9 @@ def _as_number(value: Any, default: float) -> float:
     return number
 
 
-def validate_template(
-    data: Any, *, require_nodes: bool = False
-) -> tuple[dict[str, Any] | None, list[str], list[str]]:
-    """返回 (规范化模板, 错误列表, 警告列表)。
-
-    出现错误时第一个返回值是 ``None``；警告不阻止加载。
-    """
-    errors: list[str] = []
-    warnings: list[str] = []
-    if not isinstance(data, dict):
-        return None, ["模板必须是一个 JSON 对象"], warnings
-
-    template = copy.deepcopy(data)
+def _normalize_meta(
+    template: dict[str, Any], errors: list[str], warnings: list[str]
+) -> None:
     template.setdefault("schemaVersion", SCHEMA_VERSION)
     if not isinstance(template.get("schemaVersion"), str):
         template["schemaVersion"] = SCHEMA_VERSION
@@ -66,13 +56,22 @@ def validate_template(
         variables = {}
     template["variables"] = variables
 
-    raw_nodes = template.get("nodes")
+
+def _normalize_nodes(
+    raw_nodes: Any,
+    errors: list[str],
+    warnings: list[str],
+    *,
+    require_nodes: bool,
+) -> list[dict[str, Any]] | None:
     if raw_nodes is None:
         raw_nodes = []
     if not isinstance(raw_nodes, list):
-        return None, ["nodes 必须是数组"], warnings
+        errors.append("nodes 必须是数组")
+        return None
     if len(raw_nodes) > MAX_NODES:
-        return None, [f"节点数量超过上限 {MAX_NODES}"], warnings
+        errors.append(f"节点数量超过上限 {MAX_NODES}")
+        return None
     if require_nodes and not raw_nodes:
         errors.append("流程至少需要一个节点")
 
@@ -118,15 +117,23 @@ def validate_template(
         if label:
             node["label"] = label[:120]
         nodes.append(node)
-    template["nodes"] = nodes
+    return nodes
 
-    raw_edges = template.get("edges")
+
+def _normalize_edges(
+    raw_edges: Any,
+    seen_nodes: set[str],
+    errors: list[str],
+    warnings: list[str],
+) -> list[dict[str, Any]] | None:
     if raw_edges is None:
         raw_edges = []
     if not isinstance(raw_edges, list):
-        return None, ["edges 必须是数组"], warnings
+        errors.append("edges 必须是数组")
+        return None
     if len(raw_edges) > MAX_EDGES:
-        return None, [f"连线数量超过上限 {MAX_EDGES}"], warnings
+        errors.append(f"连线数量超过上限 {MAX_EDGES}")
+        return None
 
     edges: list[dict[str, Any]] = []
     seen_edges: set[tuple[str, str, str, str]] = set()
@@ -164,12 +171,41 @@ def validate_template(
                 "target_port": str(target_port),
             }
         )
+    return edges
+
+
+def validate_template(
+    data: Any, *, require_nodes: bool = False
+) -> tuple[dict[str, Any] | None, list[str], list[str]]:
+    """返回 (规范化模板, 错误列表, 警告列表)。
+
+    出现错误时第一个返回值是 ``None``；警告不阻止加载。
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    if not isinstance(data, dict):
+        return None, ["模板必须是一个 JSON 对象"], warnings
+
+    template = copy.deepcopy(data)
+    _normalize_meta(template, errors, warnings)
+
+    nodes = _normalize_nodes(
+        template.get("nodes"), errors, warnings, require_nodes=require_nodes
+    )
+    if nodes is None:
+        return None, errors, warnings
+    template["nodes"] = nodes
+
+    edges = _normalize_edges(
+        template.get("edges"), {node["id"] for node in nodes}, errors, warnings
+    )
+    if edges is None:
+        return None, errors, warnings
     template["edges"] = edges
 
     cycle = find_cycle(template)
     if cycle:
         errors.append("流程存在环：" + " → ".join(cycle))
-
     if errors:
         return None, errors, warnings
     return template, [], warnings

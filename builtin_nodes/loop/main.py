@@ -7,6 +7,52 @@ from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import parse_json, parse_list, pick_path, render_template
 
 
+def _from_field(inputs: dict[str, Any], field: str) -> Any:
+    if field.startswith("input."):
+        return pick_path(inputs, field, None)
+    if field.startswith("inputs."):
+        return pick_path(inputs, field[7:], None)
+    raw = pick_path(inputs.get("input"), field, None)
+    return raw if raw is not None else pick_path(inputs, field, [])
+
+
+def _raw_items(params: dict[str, Any], inputs: dict[str, Any]) -> Any:
+    source = str(params.get("source") or "input")
+    if source == "json":
+        return parse_json(params.get("items"), [])
+    field = str(params.get("field") or "").strip()
+    if source == "field":
+        return _from_field(inputs, field) if field else []
+    raw = inputs.get("input")
+    if not field:
+        return raw
+    if field.startswith("input."):
+        return pick_path(inputs, field, raw)
+    if field.startswith("inputs."):
+        return _from_field(inputs, field)
+    return pick_path(raw, field, raw)
+
+
+def _shape(
+    items: list[Any], params: dict[str, Any], inputs: dict[str, Any]
+) -> list[Any]:
+    mode = str(params.get("mode") or "collect")
+    if mode == "template":
+        template = str(params.get("template") or "{{item}}")
+        return [render_template(template, inputs, item) for item in items]
+    if mode == "chunk":
+        size = max(1, int(params.get("chunk_size") or 5))
+        return [items[index : index + size] for index in range(0, len(items), size)]
+    return items
+
+
+def _render(items: list[Any]) -> str:
+    return "\n".join(
+        json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else str(item)
+        for item in items
+    )
+
+
 @register
 class LoopNode(BaseNode):
     type_name = "loop"
@@ -34,45 +80,12 @@ class LoopNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        source = str(self.params.get("source") or "input")
-        if source == "json":
-            raw = parse_json(self.params.get("items"), [])
-        elif source == "field":
-            field = str(self.params.get("field") or "").strip()
-            if field.startswith("input."):
-                raw = pick_path(inputs, field, None)
-            elif field.startswith("inputs."):
-                raw = pick_path(inputs, field[7:], None)
-            else:
-                raw = pick_path(inputs.get("input"), field, None)
-                if raw is None:
-                    raw = pick_path(inputs, field, [])
-            if raw is None:
-                raw = []
-        else:
-            raw = inputs.get("input")
-            field = str(self.params.get("field") or "").strip()
-            if field and not field.startswith(("input.", "inputs.")):
-                raw = pick_path(raw, field, raw)
-            elif field.startswith("input."):
-                raw = pick_path(inputs, field, raw)
-        items = parse_list(raw)
+        items = parse_list(_raw_items(self.params, inputs))
         max_items = int(self.params.get("max_items") or 100)
         truncated = len(items) > max_items
         items = items[:max_items]
-        mode = str(self.params.get("mode") or "collect")
-        if mode == "template":
-            template = str(self.params.get("template") or "{{item}}")
-            results: list[Any] = [render_template(template, inputs, item) for item in items]
-        elif mode == "chunk":
-            size = max(1, int(self.params.get("chunk_size") or 5))
-            results = [items[index : index + size] for index in range(0, len(items), size)]
-        else:
-            results = items
-        text = "\n".join(
-            json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else str(item)
-            for item in results
-        )
+        results = _shape(items, self.params, inputs)
+        text = _render(results)
         context.log(
             "",
             f"循环 {len(results)} 项" + ("（已截断）" if truncated else ""),

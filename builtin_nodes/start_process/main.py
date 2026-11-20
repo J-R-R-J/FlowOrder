@@ -66,26 +66,25 @@ class StartProcessNode(BaseNode):
         "required": ["path"],
     }
 
-    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        target = absolute_file(str(self.params.get("path") or ""))
-        arguments = split_arguments(str(self.params.get("arguments") or ""))
-
+    def _cwd(self) -> Path | None:
         working_dir = str(self.params.get("working_dir") or "").strip().strip('"')
-        cwd: Path | None = None
-        if working_dir:
-            cwd = Path(working_dir).expanduser()
-            if not cwd.is_absolute():
-                raise ValueError(f"工作目录必须是绝对路径：{working_dir}")
-            cwd = cwd.resolve()
-            if not cwd.is_dir():
-                raise ValueError(f"工作目录不存在：{cwd}")
+        if not working_dir:
+            return None
+        cwd = Path(working_dir).expanduser()
+        if not cwd.is_absolute():
+            raise ValueError(f"工作目录必须是绝对路径：{working_dir}")
+        cwd = cwd.resolve()
+        if not cwd.is_dir():
+            raise ValueError(f"工作目录不存在：{cwd}")
+        return cwd
 
-        command = self._command(target, arguments)
+    @staticmethod
+    def _spawn(command: Any, cwd: Path | None, target: Path):
         creationflags = 0
         if os.name == "nt":
             creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         try:
-            process = subprocess.Popen(
+            return subprocess.Popen(
                 command,
                 cwd=str(cwd) if cwd else None,
                 stdin=subprocess.DEVNULL,
@@ -99,15 +98,26 @@ class StartProcessNode(BaseNode):
         except OSError as exc:
             raise RuntimeError(f"启动进程失败：{exc}") from exc
 
-        running = True
-        returncode: int | None = None
-        if bool(self.params.get("wait", False)):
-            timeout = float(self.params.get("timeout") or 30)
-            try:
-                returncode = process.wait(timeout=max(0.1, timeout))
-                running = False
-            except subprocess.TimeoutExpired:
-                context.log("", f"进程 {process.pid} 在 {timeout:g} 秒内未退出，继续后台运行", "warning")
+    def _wait(self, process, context: Any) -> tuple[bool, int | None]:
+        if not bool(self.params.get("wait", False)):
+            return True, None
+        timeout = float(self.params.get("timeout") or 30)
+        try:
+            return False, process.wait(timeout=max(0.1, timeout))
+        except subprocess.TimeoutExpired:
+            context.log(
+                "",
+                f"进程 {process.pid} 在 {timeout:g} 秒内未退出，继续后台运行",
+                "warning",
+            )
+            return True, None
+
+    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        target = absolute_file(str(self.params.get("path") or ""))
+        arguments = split_arguments(str(self.params.get("arguments") or ""))
+        cwd = self._cwd()
+        process = self._spawn(self._command(target, arguments), cwd, target)
+        running, returncode = self._wait(process, context)
         context.log("", f"已启动 {target.name}（PID {process.pid}）", "info")
         info = {
             "pid": process.pid,

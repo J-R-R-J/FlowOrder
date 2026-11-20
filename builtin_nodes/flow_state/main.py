@@ -17,6 +17,41 @@ def _maybe_json(value: str, enabled: bool) -> Any:
         return value
 
 
+def _require_key(key: str, mode: str) -> None:
+    if not key:
+        raise ValueError(f"{mode} 操作需要填写键名")
+
+
+def _apply(
+    state: dict[str, Any],
+    mode: str,
+    key: str,
+    params: dict[str, Any],
+    inputs: dict[str, Any],
+) -> tuple[Any, bool]:
+    parse = bool(params.get("parse_json", True))
+    if mode == "set":
+        _require_key(key, mode)
+        value = _maybe_json(render_template(str(params.get("value") or ""), inputs), parse)
+        state[key] = value
+        return value, True
+    if mode == "get":
+        _require_key(key, mode)
+        if key in state:
+            return copy.deepcopy(state[key]), True
+        return _maybe_json(str(params.get("default") or ""), parse), False
+    if mode == "delete":
+        _require_key(key, mode)
+        found = key in state
+        return state.pop(key, None), found
+    if mode == "list":
+        return copy.deepcopy(state), bool(state)
+    if mode == "clear":
+        state.clear()
+        return {}, True
+    raise ValueError(f"未知流程状态操作：{mode}")
+
+
 @register
 class FlowStateNode(BaseNode):
     type_name = "flow_state"
@@ -51,46 +86,11 @@ class FlowStateNode(BaseNode):
 
         mode = str(self.params.get("mode") or "set").lower()
         key = render_template(str(self.params.get("key") or ""), inputs).strip()
-        parse = bool(self.params.get("parse_json", True))
-        value: Any = None
-        found = False
-
-        def _run() -> None:
-            nonlocal value, found
-            if mode == "set":
-                if not key:
-                    raise ValueError("set 操作需要填写键名")
-                raw = render_template(str(self.params.get("value") or ""), inputs)
-                value = _maybe_json(raw, parse)
-                state[key] = value
-                found = True
-            elif mode == "get":
-                if not key:
-                    raise ValueError("get 操作需要填写键名")
-                found = key in state
-                value = copy.deepcopy(state.get(key))
-                if not found:
-                    value = _maybe_json(str(self.params.get("default") or ""), parse)
-            elif mode == "delete":
-                if not key:
-                    raise ValueError("delete 操作需要填写键名")
-                found = key in state
-                value = state.pop(key, None)
-            elif mode == "list":
-                value = copy.deepcopy(state)
-                found = bool(state)
-            elif mode == "clear":
-                state.clear()
-                value = {}
-                found = True
-            else:
-                raise ValueError(f"未知流程状态操作：{mode}")
-
         if lock is not None:
             with lock:
-                _run()
+                value, found = _apply(state, mode, key, self.params, inputs)
         else:
-            _run()
+            value, found = _apply(state, mode, key, self.params, inputs)
         snapshot = copy.deepcopy(state)
         context.log("", f"流程状态 {mode} · {key or '全部'} · {len(snapshot)} 个键", "debug")
         return {
