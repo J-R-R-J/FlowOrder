@@ -67,6 +67,9 @@
         <button class="nav-item" data-view="runs">
           <svg class="icon"><use href="#i-run"></use></svg><span>运行</span>
         </button>
+        <button class="nav-item" data-view="approvals">
+          <svg class="icon"><use href="#i-shield"></use></svg><span>审批</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <svg class="icon"><use href="#i-settings"></use></svg><span>设置</span>
         </button>
@@ -313,6 +316,21 @@
           </div>
         </div>
         <div id="runs-table" class="runs-table"></div>
+      </section>
+
+      <!-- 工具审批 -->
+      <section id="view-approvals" class="view page-view hidden">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">AGENT APPROVALS</span>
+            <h1>工具审批</h1>
+            <p>Agent 请求执行命令或高风险工具时，会在这里等待人工批准；批准后把审批 ID 填回 Agent 节点即可继续。</p>
+          </div>
+          <div class="page-actions">
+            <button id="btn-refresh-approvals" class="btn subtle"><svg class="icon"><use href="#i-refresh"></use></svg>刷新</button>
+          </div>
+        </div>
+        <div id="approval-list" class="approval-list"></div>
       </section>
 
       <!-- 设置 -->

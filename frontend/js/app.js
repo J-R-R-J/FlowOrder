@@ -111,7 +111,7 @@ async function boot() {
   }
   updateRunButtons();
   const initial = (location.hash || '').replace('#', '');
-  if (['nodes', 'templates', 'runs', 'settings'].includes(initial)) showView(initial);
+  if (['nodes', 'templates', 'runs', 'approvals', 'settings'].includes(initial)) showView(initial);
 }
 
 function bindNavigation() {
@@ -121,20 +121,21 @@ function bindNavigation() {
     button.addEventListener('click', () => showView(button.dataset.view));
   });
   document.getElementById('btn-settings')?.addEventListener('click', () => openSettings());
+  document.getElementById('btn-refresh-approvals')?.addEventListener('click', () => renderApprovals());
   window.addEventListener('hashchange', () => {
     const view = (location.hash || '').replace('#', '');
-    if (['workflow', 'nodes', 'templates', 'runs', 'settings'].includes(view) && view !== currentView) {
+    if (['workflow', 'nodes', 'templates', 'runs', 'approvals', 'settings'].includes(view) && view !== currentView) {
       showView(view, { updateHash: false });
     }
   });
 }
 
 function showView(name, { updateHash = true } = {}) {
-  if (!['workflow', 'nodes', 'templates', 'runs', 'settings'].includes(name)) return;
+  if (!['workflow', 'nodes', 'templates', 'runs', 'approvals', 'settings'].includes(name)) return;
   const previous = currentView;
   currentView = name;
   document.getElementById('app').dataset.view = name;
-  for (const view of ['workflow', 'nodes', 'templates', 'runs', 'settings']) {
+  for (const view of ['workflow', 'nodes', 'templates', 'runs', 'approvals', 'settings']) {
     document.getElementById(`view-${view}`)?.classList.toggle('hidden', view !== name);
   }
   for (const item of document.querySelectorAll('.main-nav [data-view]')) {
@@ -149,12 +150,101 @@ function showView(name, { updateHash = true } = {}) {
   if (name === 'nodes') nodeLibrary?.render();
   if (name === 'templates') templatesPage?.render();
   if (name === 'runs') runsPage?.render();
+  if (name === 'approvals') renderApprovals();
   if (name === 'settings') settingsView?.show();
   if (name === 'workflow') requestAnimationFrame(() => canvas?.drawMinimap());
 }
 
-function openSettings(section = 'providers') {
-  if (currentView === 'settings' && settingsView?.section === section) return;
+function approvalElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+async function renderApprovals() {
+  const list = document.getElementById('approval-list');
+  if (!list) return;
+  list.replaceChildren(approvalElement('p', 'page-note', '正在读取审批…'));
+  let pending = [];
+  try {
+    const data = await api.approvals();
+    pending = Array.isArray(data.pending) ? data.pending : [];
+  } catch (error) {
+    list.replaceChildren(approvalElement('p', 'page-note', `读取失败：${error.message}`));
+    return;
+  }
+  if (!pending.length) {
+    list.replaceChildren(
+      approvalElement('p', 'page-note', '当前没有待审批的 Agent 工具调用。'),
+    );
+    return;
+  }
+  list.replaceChildren(
+    ...pending.map((item) => {
+      const card = approvalElement('article', 'approval-card');
+      const head = approvalElement('div', 'approval-head');
+      head.append(
+        approvalElement('strong', '', item.tool || '工具'),
+        approvalElement('span', 'node-chip', item.status || 'pending'),
+      );
+      const summary = approvalElement('p', 'approval-summary', item.summary || '无说明');
+      const args = approvalElement(
+        'pre',
+        'approval-args',
+        JSON.stringify(item.arguments || {}, null, 2).slice(0, 1200),
+      );
+      const meta = approvalElement(
+        'div',
+        'approval-meta',
+        `ID ${item.id} · 创建 ${new Date((item.created_at || 0) * 1000).toLocaleTimeString()}` +
+          ` · 过期 ${new Date((item.expires_at || 0) * 1000).toLocaleTimeString()}`,
+      );
+      const actions = approvalElement('div', 'approval-actions');
+      const approve = approvalElement('button', 'btn primary small', '批准');
+      approve.type = 'button';
+      approve.addEventListener('click', async () => {
+        approve.disabled = true;
+        try {
+          await api.approveTool(item.id);
+          notify('已批准，把审批 ID 填回 Agent 节点的 approval_id 参数即可继续', 'success');
+          renderApprovals();
+        } catch (error) {
+          approve.disabled = false;
+          notify(error.message, 'error');
+        }
+      });
+      const deny = approvalElement('button', 'btn subtle small', '拒绝');
+      deny.type = 'button';
+      deny.addEventListener('click', async () => {
+        deny.disabled = true;
+        try {
+          await api.denyTool(item.id);
+          notify('已拒绝该工具调用', 'info');
+          renderApprovals();
+        } catch (error) {
+          deny.disabled = false;
+          notify(error.message, 'error');
+        }
+      });
+      const copy = approvalElement('button', 'btn subtle small', '复制 ID');
+      copy.type = 'button';
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(item.id);
+          notify('审批 ID 已复制', 'info');
+        } catch {
+          notify(item.id, 'info');
+        }
+      });
+      actions.append(approve, deny, copy);
+      card.append(head, summary, args, meta, actions);
+      return card;
+    }),
+  );
+}
+
+function openSettings(section = 'providers') {  if (currentView === 'settings' && settingsView?.section === section) return;
   showView('settings');
   settingsView?.show(section);
 }
