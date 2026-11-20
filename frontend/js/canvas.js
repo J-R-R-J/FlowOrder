@@ -378,6 +378,7 @@ export class Canvas {
   // ------------------------------------------------------------------
   bindEvents() {
     this.nodesLayer.addEventListener('pointerdown', (event) => this.onNodePointerDown(event));
+    this.nodesLayer.addEventListener('dblclick', (event) => this.onNodeDoubleClick(event));
     this.edgeLayer.addEventListener('pointerdown', (event) => this.onEdgePointerDown(event));
     this.canvas.addEventListener('pointerdown', (event) => this.onCanvasPointerDown(event));
     this.canvas.addEventListener('dblclick', (event) => this.openPalette(event));
@@ -460,6 +461,50 @@ export class Canvas {
       moved: false,
       history: false,
     };
+  }
+
+  onNodeDoubleClick(event) {
+    const title = event.target.closest('.node-title');
+    if (!title) return;
+    const element = title.closest('.node');
+    const node = element ? this.store.nodeById(element.dataset.id) : null;
+    if (!node) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const manifest = this.store.manifestFor(node.type);
+    const input = document.createElement('input');
+    input.className = 'node-title-input';
+    input.value = node.label || '';
+    input.placeholder = manifest.name || node.type;
+    input.setAttribute('aria-label', '节点名称');
+    title.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const value = input.value.trim();
+      input.replaceWith(title);
+      const label = commit ? value : node.label || '';
+      title.textContent = label || manifest.name || node.type;
+      title.title = title.textContent;
+      if (commit && value !== (node.label || '')) {
+        this.store.updateNode(node.id, { label: value }, { history: true });
+      }
+    };
+    input.addEventListener('pointerdown', (event) => event.stopPropagation());
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
   }
 
   addFunnelEntry(node) {
