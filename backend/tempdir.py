@@ -10,12 +10,17 @@ from __future__ import annotations
 
 import os
 import secrets
-import tempfile
 from pathlib import Path
 
 
 def make_temp_dir(prefix: str = "floworder-", parent: str | Path | None = None) -> Path:
-    base = Path(parent) if parent is not None else Path(tempfile.gettempdir())
+    if parent is not None:
+        base = Path(parent)
+    elif os.environ.get("FLOWORDER_TMPDIR"):
+        base = Path(os.environ["FLOWORDER_TMPDIR"])
+    else:
+        # 默认落在工作区，避免在受限令牌/禁止写系统盘的环境里落到 %TEMP%。
+        base = Path.cwd() / ".testdata" / "tmp"
     base.mkdir(parents=True, exist_ok=True)
     last_error: OSError | None = None
     for _ in range(24):
