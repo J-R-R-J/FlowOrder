@@ -433,6 +433,7 @@ export class Canvas {
   }
 
   bindToolbar() {
+    document.getElementById('btn-export-image')?.addEventListener('click', () => this.exportImage());
     document.getElementById('btn-fit')?.addEventListener('click', () => this.fitView());
     document.getElementById('btn-zoom-in')?.addEventListener('click', () => this.zoomAt(1.15));
     document.getElementById('btn-zoom-out')?.addEventListener('click', () => this.zoomAt(1 / 1.15));
@@ -808,6 +809,97 @@ export class Canvas {
   // ------------------------------------------------------------------
   // 视图操作
   // ------------------------------------------------------------------
+  exportImage() {
+    const { nodes, edges } = this.store.state;
+    if (!nodes.length) {
+      this.notify('画布为空，无法导出图片', 'warning');
+      return;
+    }
+    const padding = 48;
+    const minX = Math.min(...nodes.map((node) => node.x));
+    const minY = Math.min(...nodes.map((node) => node.y));
+    const maxX = Math.max(...nodes.map((node) => node.x + NODE_W));
+    const maxY = Math.max(
+      ...nodes.map((node) => node.y + nodeHeight(this.store.manifestFor(node.type), node)),
+    );
+    const width = Math.min(4096, Math.max(640, maxX - minX + padding * 2));
+    const height = Math.min(4096, Math.max(420, maxY - minY + padding * 2));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, width, height);
+    const offsetX = padding - minX;
+    const offsetY = padding - minY;
+    const portPoint = (node, direction, name) => {
+      const manifest = this.store.manifestFor(node.type);
+      const ports = portList(manifest, direction === 'out' ? 'out' : 'in', node);
+      const index = Math.max(0, ports.findIndex((port) => port.name === name));
+      const heightOfNode = nodeHeight(manifest, node);
+      const y = node.y + portPosition(
+        manifest,
+        node,
+        direction,
+        index,
+        Math.max(ports.length, 1),
+        heightOfNode,
+      );
+      return {
+        x: direction === 'out' ? node.x + NODE_W : node.x,
+        y,
+      };
+    };
+    ctx.lineWidth = 1.5;
+    for (const edge of edges) {
+      const source = this.store.nodeById(edge.source);
+      const target = this.store.nodeById(edge.target);
+      if (!source || !target) continue;
+      const from = portPoint(source, 'out', edge.source_port);
+      const to = portPoint(target, 'in', edge.target_port);
+      ctx.strokeStyle = '#3b4350';
+      ctx.beginPath();
+      ctx.moveTo(from.x + offsetX, from.y + offsetY);
+      ctx.bezierCurveTo(
+        from.x + offsetX + 70,
+        from.y + offsetY,
+        to.x + offsetX - 70,
+        to.y + offsetY,
+        to.x + offsetX,
+        to.y + offsetY,
+      );
+      ctx.stroke();
+    }
+    for (const node of nodes) {
+      const manifest = this.store.manifestFor(node.type);
+      const heightOfNode = nodeHeight(manifest, node);
+      const x = node.x + offsetX;
+      const y = node.y + offsetY;
+      ctx.fillStyle = '#161b22';
+      ctx.strokeStyle = catColor(manifest.category) || '#30363d';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, NODE_W, heightOfNode, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e6edf3';
+      ctx.font = '600 13px "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.fillText(truncate(node.label || manifest.name || node.type, 22), x + 14, y + 24);
+      ctx.fillStyle = '#8b949e';
+      ctx.font = '10px "Cascadia Code", Consolas, monospace';
+      ctx.fillText(node.type, x + 14, y + 40);
+    }
+    const link = document.createElement('a');
+    link.download = `floworder-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    this.notify('已导出画布 PNG', 'success');
+  }
+
   recentNodeIds() {
     try {
       const data = JSON.parse(localStorage.getItem('floworder.recentNodes') || '[]');
