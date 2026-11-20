@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from backend.audit import audit_context
 from backend.node_base import BaseNode, PortSpec, register
 
 # 这些进程一旦被结束，轻则桌面消失，重则系统重启；拒绝操作。
@@ -344,6 +345,13 @@ class StopProcessNode(BaseNode):
             if any("ACCESS_DENIED" in item for item in errors):
                 raise RuntimeError("ACCESS_DENIED：权限不足，目标可能以管理员身份运行")
             raise RuntimeError("；".join(errors) or "进程未能结束")
+        audit_context(
+            context,
+            "node.stop_process",
+            action=mode,
+            target=label,
+            detail={"stopped": len(stopped), "remaining": len(remaining)},
+        )
         return {"stopped": stopped, "remaining": remaining, "ok": not remaining}
 
     def _resolve_pids(self, inputs: dict[str, Any]) -> tuple[list[int], str]:

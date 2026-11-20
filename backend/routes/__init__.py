@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from ..context import AppContext
 from . import automation as automation_routes
+from . import audit as audit_routes
 from . import config as config_routes
 from . import files as file_routes
 from . import network as network_routes
@@ -28,5 +29,6 @@ def build_router(ctx: AppContext) -> APIRouter:
     router.include_router(provider_routes.build_router(ctx))
     router.include_router(file_routes.build_router(ctx))
     router.include_router(automation_routes.build_router(ctx))
+    router.include_router(audit_routes.build_router(ctx))
     router.include_router(network_routes.build_router(ctx))
     return router

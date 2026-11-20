@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from backend.audit import audit_context
 from backend.node_base import BaseNode, PortSpec, register
 
 
@@ -127,6 +128,13 @@ class StartProcessNode(BaseNode):
             "running": running,
             "returncode": returncode,
         }
+        audit_context(
+            context,
+            "node.start_process",
+            action="spawn",
+            target=str(target),
+            detail={"pid": process.pid, "running": running, "returncode": returncode},
+        )
         return {"process": info, "pid": process.pid, "ok": True}
 
     @staticmethod

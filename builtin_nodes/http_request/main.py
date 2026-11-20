@@ -5,6 +5,7 @@ import time
 import urllib.parse
 from typing import Any
 
+from backend.audit import audit_context
 from backend.node_base import BaseNode, PortSpec, register
 from backend.safe_http import SsrfError
 from backend.safe_http import request as safe_request
@@ -122,6 +123,13 @@ class HttpRequestNode(BaseNode):
             "",
             f"{method} {parsed.netloc}{parsed.path} → {status}（{elapsed_ms} ms）",
             "info" if status < 400 else "warning",
+        )
+        audit_context(
+            context,
+            "node.http",
+            action=method,
+            target=f"{parsed.netloc}{parsed.path}"[:300],
+            detail={"status": status, "truncated": truncated, "elapsed_ms": elapsed_ms},
         )
         return {
             "status": status,

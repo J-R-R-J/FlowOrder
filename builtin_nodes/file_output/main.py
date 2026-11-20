@@ -2,11 +2,54 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 from typing import Any
 
+from backend.audit import audit_context
 from backend.files import FileError, resolve_output
 from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import render_template
+
+
+def _json_data(inputs: dict[str, Any], raw: str, encoding: str) -> bytes:
+    payload = inputs.get("input")
+    text = render_template(raw, inputs)
+    if not text.strip() or text.strip() in {"{{input}}", "{{input.text}}"}:
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
+    try:
+        text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+    except ValueError:
+        pass
+    return (text + "\n").encode(encoding)
+
+
+def _content_data(
+    mode: str, inputs: dict[str, Any], raw: str, encoding: str
+) -> bytes:
+    if mode == "json":
+        return _json_data(inputs, raw, encoding)
+    if mode == "base64":
+        try:
+            return base64.b64decode(raw, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"内容不是合法 Base64：{exc}") from exc
+    return render_template(raw, inputs).encode(encoding)
+
+
+def _meta(target: Path, root: Path, mode: str, append: bool) -> tuple[str, dict[str, Any]]:
+    try:
+        relative = target.relative_to(root).as_posix()
+    except ValueError as exc:
+        raise FileError("输出文件必须位于数据目录内") from exc
+    return relative, {
+        "name": target.name,
+        "path": relative,
+        "absolute_path": str(target),
+        "size": target.stat().st_size,
+        "mode": mode,
+        "appended": append,
+        "download_url": f"/api/files/download?path={relative}",
+    }
 
 
 @register
@@ -40,40 +83,18 @@ class FileOutputNode(BaseNode):
             raise RuntimeError("文件节点缺少运行服务（paths）")
         target = resolve_output(paths, str(self.params.get("path") or ""))
         mode = str(self.params.get("mode") or "text")
-        raw_content = str(self.params.get("content") or "")
-        if mode == "json":
-            payload = inputs.get("input")
-            text = render_template(raw_content, inputs)
-            if not text.strip() or text.strip() in {"{{input}}", "{{input.text}}"}:
-                text = json.dumps(payload, ensure_ascii=False, indent=2)
-            try:
-                text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
-            except ValueError:
-                pass
-            data = (text + "\n").encode(str(self.params.get("encoding") or "utf-8"))
-        elif mode == "base64":
-            try:
-                data = base64.b64decode(raw_content, validate=True)
-            except (ValueError, TypeError) as exc:
-                raise ValueError(f"内容不是合法 Base64：{exc}") from exc
-        else:
-            text = render_template(raw_content, inputs)
-            data = text.encode(str(self.params.get("encoding") or "utf-8"))
+        encoding = str(self.params.get("encoding") or "utf-8")
+        data = _content_data(mode, inputs, str(self.params.get("content") or ""), encoding)
         append = bool(self.params.get("append", False))
         with target.open("ab" if append else "wb") as handle:
             handle.write(data)
-        try:
-            relative = target.relative_to(paths.root).as_posix()
-        except ValueError as exc:
-            raise FileError("输出文件必须位于数据目录内") from exc
-        meta = {
-            "name": target.name,
-            "path": relative,
-            "absolute_path": str(target),
-            "size": target.stat().st_size,
-            "mode": mode,
-            "appended": append,
-            "download_url": f"/api/files/download?path={relative}",
-        }
+        relative, meta = _meta(target, paths.root, mode, append)
+        audit_context(
+            context,
+            "node.file_output",
+            action="write" if not append else "append",
+            target=relative,
+            detail={"bytes": len(data), "mode": mode},
+        )
         context.log("", f"写入文件 {relative}（{len(data)} 字节）", "info")
         return {"path": str(target), "relative_path": relative, "meta": meta}

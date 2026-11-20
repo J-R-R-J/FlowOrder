@@ -193,33 +193,40 @@ def _python_satisfied(spec: str) -> bool:
     return True
 
 
-def _check_requires(requires: dict[str, Any]) -> tuple[bool, list[str]]:
+def _check_python(spec: Any) -> str | None:
+    if spec and not _python_satisfied(str(spec)):
+        return f"Python {spec}"
+    return None
+
+
+def _check_platform(platform: Any) -> str | None:
+    if not platform:
+        return None
+    wanted = platform if isinstance(platform, list) else [platform]
+    aliases = {"windows": "win32", "win": "win32", "win32": "win32"}
+    accepted = {aliases.get(str(item).lower(), str(item).lower()) for item in wanted}
+    if sys.platform in accepted:
+        return None
+    return f"platform:{sys.platform}（需要 {'/'.join(sorted(accepted))}）"
+
+
+def _check_abi(abi: Any) -> str | None:
+    if not abi:
+        return None
+    wanted = abi if isinstance(abi, list) else [abi]
+    current = {
+        str(getattr(sys.implementation, "cache_tag", "") or "").lower(),
+        f"cp{sys.version_info.major}{sys.version_info.minor}",
+    }
+    current.discard("")
+    accepted = {str(item).lower() for item in wanted}
+    if accepted & current:
+        return None
+    return f"ABI:{'/'.join(sorted(accepted))}（当前 {sys.implementation.cache_tag}）"
+
+
+def _check_packages(requires: dict[str, Any]) -> list[str]:
     missing: list[str] = []
-    if not isinstance(requires, dict):
-        return True, missing
-    python_spec = requires.get("python")
-    if python_spec and not _python_satisfied(str(python_spec)):
-        missing.append(f"Python {python_spec}")
-    platform = requires.get("platform")
-    if platform:
-        wanted = platform if isinstance(platform, list) else [platform]
-        aliases = {"windows": "win32", "win": "win32", "win32": "win32"}
-        accepted = {aliases.get(str(item).lower(), str(item).lower()) for item in wanted}
-        if sys.platform not in accepted:
-            missing.append(f"platform:{sys.platform}（需要 {'/'.join(sorted(accepted))}）")
-    abi = requires.get("abi")
-    if abi:
-        wanted_abi = abi if isinstance(abi, list) else [abi]
-        current = {
-            str(getattr(sys.implementation, "cache_tag", "") or "").lower(),
-            f"cp{sys.version_info.major}{sys.version_info.minor}",
-        }
-        current.discard("")
-        accepted = {str(item).lower() for item in wanted_abi}
-        if not (accepted & current):
-            missing.append(
-                f"ABI:{'/'.join(sorted(accepted))}（当前 {sys.implementation.cache_tag}）"
-            )
     for package in requires.get("pip", []) or []:
         name = str(package).split(";")[0]
         for operator in (">=", "<=", "==", ">", "<", "!=", "~="):
@@ -232,6 +239,22 @@ def _check_requires(requires: dict[str, Any]) -> tuple[bool, list[str]]:
         if name and importlib.util.find_spec(name) is None:
             suffix = "（PEP 594 已移除）" if name in PEP594_REMOVED else ""
             missing.append(f"module:{name}{suffix}")
+    return missing
+
+
+def _check_requires(requires: dict[str, Any]) -> tuple[bool, list[str]]:
+    if not isinstance(requires, dict):
+        return True, []
+    missing = [
+        message
+        for message in (
+            _check_python(requires.get("python")),
+            _check_platform(requires.get("platform")),
+            _check_abi(requires.get("abi")),
+        )
+        if message
+    ]
+    missing.extend(_check_packages(requires))
     return not missing, missing
 
 
