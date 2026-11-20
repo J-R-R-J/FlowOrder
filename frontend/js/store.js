@@ -31,7 +31,7 @@ export class Store {
       template: { id: null, name: '未命名流程', description: '', variables: {} },
       nodes: [],
       edges: [],
-      selection: { nodeId: null, edgeId: null },
+      selection: { nodeId: null, edgeId: null, nodeIds: [] },
       view: { x: 80, y: 60, zoom: 1 },
       dirty: false,
       runs: new Map(),
@@ -150,7 +150,7 @@ export class Store {
     }
     this.state.nodes = template.nodes;
     this.state.edges = template.edges;
-    this.state.selection = { nodeId: null, edgeId: null };
+    this.state.selection = { nodeId: null, edgeId: null, nodeIds: [] };
     this.state.dirty = Boolean(dirty);
     this.state.view = { x: 80, y: 60, zoom: 1 };
     this.undoStack = [];
@@ -262,7 +262,7 @@ export class Store {
       y: Math.round(y),
     };
     this.state.nodes.push(node);
-    this.state.selection = { nodeId: node.id, edgeId: null };
+    this.state.selection = { nodeId: node.id, edgeId: null, nodeIds: [node.id] };
     this.markDirty();
     this.emit('graph');
     this.emit('selection');
@@ -279,7 +279,7 @@ export class Store {
     copy.y = source.y + 36;
     copy.label = `${source.label || this.manifestFor(source.type).name} 副本`;
     this.state.nodes.push(copy);
-    this.state.selection = { nodeId: copy.id, edgeId: null };
+    this.state.selection = { nodeId: copy.id, edgeId: null, nodeIds: [copy.id] };
     this.markDirty();
     this.emit('graph');
     this.emit('selection');
@@ -324,12 +324,32 @@ export class Store {
     this.markDirty();
   }
 
+  deleteSelectedNodes() {
+    const ids = Array.isArray(this.state.selection.nodeIds) && this.state.selection.nodeIds.length
+      ? [...this.state.selection.nodeIds]
+      : this.state.selection.nodeId
+        ? [this.state.selection.nodeId]
+        : [];
+    if (!ids.length) return;
+    const removing = new Set(ids);
+    this.pushHistory();
+    this.state.nodes = this.state.nodes.filter((node) => !removing.has(node.id));
+    this.state.edges = this.state.edges.filter(
+      (edge) => !removing.has(edge.source) && !removing.has(edge.target),
+    );
+    this.state.selection = { nodeId: null, edgeId: null, nodeIds: [] };
+    this.markDirty();
+    this.emit('graph');
+    this.emit('selection');
+  }
+
   deleteNode(id) {
     if (!this.nodeById(id)) return;
     this.pushHistory();
     this.state.nodes = this.state.nodes.filter((node) => node.id !== id);
     this.state.edges = this.state.edges.filter((edge) => edge.source !== id && edge.target !== id);
     if (this.state.selection.nodeId === id) this.state.selection.nodeId = null;
+    this.state.selection.nodeIds = (this.state.selection.nodeIds || []).filter((item) => item !== id);
     this.markDirty();
     this.emit('graph');
     this.emit('selection');
@@ -393,7 +413,7 @@ export class Store {
       target_port: targetPort || '',
     };
     this.state.edges.push(edge);
-    this.state.selection = { nodeId: null, edgeId: edge.id };
+    this.state.selection = { nodeId: null, edgeId: edge.id, nodeIds: [] };
     this.markDirty();
     this.emit('graph');
     this.emit('selection');
@@ -415,21 +435,46 @@ export class Store {
     this.emit('graph');
   }
 
-  selectNode(id) {
-    if (this.state.selection.nodeId === id && !this.state.selection.edgeId) return;
-    this.state.selection = { nodeId: id, edgeId: null };
+  selectNode(id, { additive = false } = {}) {
+    const current = new Set(
+      Array.isArray(this.state.selection.nodeIds) ? this.state.selection.nodeIds : [],
+    );
+    if (additive) {
+      if (current.has(id)) current.delete(id);
+      else current.add(id);
+    } else {
+      current.clear();
+      current.add(id);
+    }
+    if (!current.size) {
+      this.state.selection = { nodeId: null, edgeId: null, nodeIds: [] };
+      this.emit('selection');
+      return;
+    }
+    const nodeId = current.has(id) ? id : [...current][0];
+    this.state.selection = { nodeId, edgeId: null, nodeIds: [...current] };
+    this.emit('selection');
+  }
+
+  selectNodes(ids) {
+    const valid = [...new Set((ids || []).filter((id) => this.nodeById(id)))];
+    this.state.selection = {
+      nodeId: valid.length ? valid[valid.length - 1] : null,
+      edgeId: null,
+      nodeIds: valid,
+    };
     this.emit('selection');
   }
 
   selectEdge(id) {
     if (this.state.selection.edgeId === id && !this.state.selection.nodeId) return;
-    this.state.selection = { nodeId: null, edgeId: id };
+    this.state.selection = { nodeId: null, edgeId: id, nodeIds: [] };
     this.emit('selection');
   }
 
   clearSelection() {
     if (!this.state.selection.nodeId && !this.state.selection.edgeId) return;
-    this.state.selection = { nodeId: null, edgeId: null };
+    this.state.selection = { nodeId: null, edgeId: null, nodeIds: [] };
     this.emit('selection');
   }
 
@@ -478,10 +523,10 @@ export class Store {
     this.state.edges = clone(snapshot.edges);
     this.state.template = clone(snapshot.template);
     if (this.state.selection.nodeId && !this.nodeById(this.state.selection.nodeId)) {
-      this.state.selection = { nodeId: null, edgeId: null };
+      this.state.selection = { nodeId: null, edgeId: null, nodeIds: [] };
     }
     if (this.state.selection.edgeId && !this.edgeById(this.state.selection.edgeId)) {
-      this.state.selection = { nodeId: null, edgeId: null };
+      this.state.selection = { nodeId: null, edgeId: null, nodeIds: [] };
     }
     this.state.dirty = true;
     this.emit('template', this.state.template);

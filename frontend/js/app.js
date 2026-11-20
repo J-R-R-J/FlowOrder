@@ -453,7 +453,10 @@ function bindKeyboard() {
       return;
     }
     if (event.key === 'Delete' || event.key === 'Backspace') {
-      if (store.state.selection.nodeId) {
+      if ((store.state.selection.nodeIds || []).length) {
+        event.preventDefault();
+        store.deleteSelectedNodes();
+      } else if (store.state.selection.nodeId) {
         event.preventDefault();
         store.deleteNode(store.state.selection.nodeId);
       } else if (store.state.selection.edgeId) {

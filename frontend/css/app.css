@@ -1532,4 +1532,11 @@ body.lightbox-open { overflow: hidden; }
 }
 .param-port-toggle:hover { background: var(--panel-2); color: var(--text-2); }
 .field > label { display: flex; align-items: center; gap: 6px; }
+.marquee-box {
+  position: absolute;
+  z-index: 6;
+  border: 1px solid var(--focus);
+  background: color-mix(in srgb, var(--focus) 12%, transparent);
+  pointer-events: none;
+}
 

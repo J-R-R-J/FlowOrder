@@ -348,9 +348,10 @@ export class Canvas {
   }
 
   renderSelection() {
-    const { nodeId, edgeId } = this.store.state.selection;
+    const { nodeId, edgeId, nodeIds } = this.store.state.selection;
+    const selected = new Set(Array.isArray(nodeIds) && nodeIds.length ? nodeIds : nodeId ? [nodeId] : []);
     for (const [id, element] of this.nodeEls) {
-      element.classList.toggle('selected', id === nodeId);
+      element.classList.toggle('selected', selected.has(id));
     }
     for (const [id, element] of this.edgeEls) {
       element.classList.toggle('selected', id === edgeId);
@@ -470,9 +471,22 @@ export class Canvas {
       return;
     }
     if (port) return;
-    this.store.selectNode(nodeId);
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      this.store.selectNode(nodeId, { additive: true });
+      return;
+    }
+    const selectedIds = Array.isArray(this.store.state.selection.nodeIds)
+      ? this.store.state.selection.nodeIds
+      : [];
+    if (!selectedIds.includes(nodeId)) this.store.selectNode(nodeId);
+    const ids = selectedIds.includes(nodeId) && selectedIds.length ? selectedIds : [nodeId];
+    const nodes = ids
+      .map((id) => this.store.nodeById(id))
+      .filter(Boolean)
+      .map((item) => ({ id: item.id, x: item.x, y: item.y }));
     this.drag = {
       nodeId,
+      nodes,
       startClientX: event.clientX,
       startClientY: event.clientY,
       startX: node.x,
@@ -537,6 +551,57 @@ export class Canvas {
     this.store.selectNode(node.id);
   }
 
+  startMarquee(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const box = document.createElement('div');
+    box.className = 'marquee-box';
+    this.canvas.appendChild(box);
+    this.marquee = {
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      offsetX: rect.left,
+      offsetY: rect.top,
+      box,
+    };
+    this.updateMarquee(event.clientX, event.clientY);
+    this.canvas.style.cursor = 'crosshair';
+  }
+
+  updateMarquee(clientX, clientY) {
+    if (!this.marquee) return;
+    const { startClientX, startClientY, offsetX, offsetY, box } = this.marquee;
+    box.style.left = `${Math.min(startClientX, clientX) - offsetX}px`;
+    box.style.top = `${Math.min(startClientY, clientY) - offsetY}px`;
+    box.style.width = `${Math.abs(clientX - startClientX)}px`;
+    box.style.height = `${Math.abs(clientY - startClientY)}px`;
+  }
+
+  finishMarquee() {
+    if (!this.marquee) return;
+    const { startClientX, startClientY, box } = this.marquee;
+    box.remove();
+    this.canvas.style.cursor = '';
+    this.marquee = null;
+    const start = this.clientToWorld(startClientX, startClientY);
+    const end = this.clientToWorld(this.lastPointerEvent?.clientX ?? startClientX, this.lastPointerEvent?.clientY ?? startClientY);
+    const left = Math.min(start.x, end.x);
+    const top = Math.min(start.y, end.y);
+    const right = Math.max(start.x, end.x);
+    const bottom = Math.max(start.y, end.y);
+    if (right - left < 4 || bottom - top < 4) {
+      this.store.clearSelection();
+      return;
+    }
+    const ids = this.store.state.nodes
+      .filter((node) => {
+        const height = nodeHeight(this.store.manifestFor(node.type), node);
+        return node.x < right && node.x + NODE_W > left && node.y < bottom && node.y + height > top;
+      })
+      .map((node) => node.id);
+    if (ids.length) this.store.selectNodes(ids);
+    else this.store.clearSelection();
+  }
+
   onEdgePointerDown(event) {
     const group = event.target.closest('.edge');
     if (!group) return;
@@ -556,6 +621,10 @@ export class Canvas {
     if (event.target.closest('.empty-hint, button, a')) return;
     event.preventDefault();
     this.canvas.focus({ preventScroll: true });
+    if (event.button === 0 && event.shiftKey) {
+      this.startMarquee(event);
+      return;
+    }
     this.pan = {
       startClientX: event.clientX,
       startClientY: event.clientY,
@@ -599,6 +668,11 @@ export class Canvas {
   }
 
   onPointerMove(event) {
+    this.lastPointerEvent = event;
+    if (this.marquee) {
+      this.updateMarquee(event.clientX, event.clientY);
+      return;
+    }
     if (this.drag) {
       const dx = (event.clientX - this.drag.startClientX) / this.store.state.view.zoom;
       const dy = (event.clientY - this.drag.startClientY) / this.store.state.view.zoom;
@@ -608,22 +682,27 @@ export class Canvas {
         this.drag.history = true;
       }
       this.drag.moved = true;
-      const node = this.store.nodeById(this.drag.nodeId);
-      if (!node) return;
-      const x = Math.round((this.drag.startX + dx) / SNAP) * SNAP;
-      const y = Math.round((this.drag.startY + dy) / SNAP) * SNAP;
-      this.store.setNodePosition(node.id, x, y);
-      const element = this.nodeEls.get(node.id);
-      if (element) {
-        element.style.left = `${node.x}px`;
-        element.style.top = `${node.y}px`;
-        element.classList.add('dragging');
-      }
-      for (const edge of this.store.state.edges) {
-        if (edge.source === node.id || edge.target === node.id) {
-          const group = this.edgeEls.get(edge.id);
-          if (group) this.updateEdgeElement(group, edge);
+      const moving = this.drag.nodes || [];
+      const touched = new Set();
+      for (const item of moving) {
+        const node = this.store.nodeById(item.id);
+        if (!node) continue;
+        const x = Math.round((item.x + dx) / SNAP) * SNAP;
+        const y = Math.round((item.y + dy) / SNAP) * SNAP;
+        this.store.setNodePosition(node.id, x, y);
+        touched.add(node.id);
+        const element = this.nodeEls.get(node.id);
+        if (element) {
+          element.style.left = `${node.x}px`;
+          element.style.top = `${node.y}px`;
+          element.classList.add('dragging');
         }
+      }
+      if (!touched.size) return;
+      for (const edge of this.store.state.edges) {
+        if (!touched.has(edge.source) && !touched.has(edge.target)) continue;
+        const group = this.edgeEls.get(edge.id);
+        if (group) this.updateEdgeElement(group, edge);
       }
       this.drawMinimap();
       return;
@@ -686,7 +765,12 @@ export class Canvas {
     }
   }
 
-  onPointerUp() {
+  onPointerUp(event) {
+    if (this.marquee) {
+      if (event) this.lastPointerEvent = event;
+      this.finishMarquee();
+      return;
+    }
     if (this.drag) {
       const element = this.nodeEls.get(this.drag.nodeId);
       element?.classList.remove('dragging');
