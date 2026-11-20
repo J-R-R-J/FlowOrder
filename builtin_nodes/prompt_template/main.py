@@ -10,6 +10,7 @@ from backend.node_utils import render_template
 @register
 class PromptTemplateNode(BaseNode):
     type_name = "prompt_template"
+    cacheable = True
     display_name = "提示词模板"
     description = "把变量、上游输入和系统角色组合成结构化提示词。"
     category = "AI 模型"

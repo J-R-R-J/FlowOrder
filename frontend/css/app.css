@@ -1475,6 +1475,7 @@ body.lightbox-open { overflow: hidden; }
 }
 .node-flag.mute { color: var(--warning, #f5b84b); }
 .node-flag.bypass { color: var(--accent, #ff5900); }
+.node-flag.cache { color: var(--success, #3fb950); }
 .node-collapse {
   width: 20px;
   height: 20px;

@@ -8,6 +8,7 @@ from backend.node_base import BaseNode, PortSpec, register
 @register
 class RerouteNode(BaseNode):
     type_name = "reroute"
+    cacheable = True
     display_name = "转接点"
     description = "把上游数据原样转到下游，用于整理长连线；不修改数据。"
     category = "基础"

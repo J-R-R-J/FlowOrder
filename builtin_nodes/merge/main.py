@@ -42,6 +42,7 @@ def _merge(
 @register
 class MergeNode(BaseNode):
     type_name = "merge"
+    cacheable = True
     display_name = "合并"
     description = "汇总多个上游输出。"
     category = "逻辑"

@@ -24,6 +24,7 @@ def _render_text(value: Any) -> str:
 @register
 class JsonExtractNode(BaseNode):
     type_name = "json_extract"
+    cacheable = True
     display_name = "字段提取"
     description = "从 JSON / 上游对象中按点路径取值。"
     category = "数据"

@@ -19,6 +19,7 @@ from typing import Any
 
 from ..config import ExecutorConfig
 from ..node_base import BaseNode, CancelledError, NodeTimeoutError
+from ..node_cache import cache_key, shared_cache
 from ..port_types import is_compatible
 from ..registry import NodeRegistry
 from ..schema import validate_template
@@ -463,6 +464,15 @@ class WorkflowExecutor:
         finished = threading.Event()
         try:
             params = _interpolate(node.get("params") or {}, ctx.variables)
+            cache_key_value: str | None = None
+            if node.get("cache") and getattr(cls, "cacheable", False):
+                cache_key_value = cache_key(node["type"], params, inputs)
+                if cache_key_value:
+                    hit = shared_cache().get(cache_key_value)
+                    if hit is not None:
+                        safe = ctx.set_output(node["id"], hit)
+                        ctx.run_state.node_outputs[node["id"]] = safe
+                        return True, safe, None, int((time.perf_counter() - start) * 1000)
             instance = cls(**params)
             # 节点实例只服务本次调用；把节点 ID 放在实例上，避免并发线程
             # 共享 context 时互相覆盖。侦测器用它排除“侦测自己”。
@@ -502,6 +512,8 @@ class WorkflowExecutor:
                 output = {"result": output}
             safe = ctx.set_output(node["id"], output)
             ctx.run_state.node_outputs[node["id"]] = safe
+            if cache_key_value:
+                shared_cache().set(cache_key_value, safe)
             duration = int((time.perf_counter() - start) * 1000)
             return True, safe, None, duration
         except BaseException as exc:

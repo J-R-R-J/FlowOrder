@@ -26,6 +26,7 @@ def _pick(value: Any, path: str) -> Any:
 @register
 class ConditionNode(BaseNode):
     type_name = "condition"
+    cacheable = True
     display_name = "条件判断"
     description = "对上游数据做一次判断，输出布尔结果与原始值。"
     category = "逻辑"

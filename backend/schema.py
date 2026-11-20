@@ -122,6 +122,8 @@ def _normalize_nodes(
             node["bypassed"] = True
         if raw.get("collapsed") is True:
             node["collapsed"] = True
+        if raw.get("cache") is True:
+            node["cache"] = True
         nodes.append(node)
     return nodes
 

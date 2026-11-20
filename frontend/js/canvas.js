@@ -140,6 +140,7 @@ export class Canvas {
     head.append(icon, copy, dot);
     const flag = node.muted ? 'MUTE' : node.bypassed ? 'BYPASS' : '';
     if (flag) head.append(makeElement('span', `node-flag ${flag.toLowerCase()}`, flag));
+    if (node.cache) head.append(makeElement('span', 'node-flag cache', 'CACHE'));
     const collapse = makeElement('button', 'node-collapse', node.collapsed ? '▸' : '▾');
     collapse.type = 'button';
     collapse.title = node.collapsed ? '展开节点' : '折叠节点';

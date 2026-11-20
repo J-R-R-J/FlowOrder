@@ -89,6 +89,7 @@ class BaseNode:
     category: ClassVar[str] = "其他"
     icon: ClassVar[str] = "◆"
     version: ClassVar[str] = "1.0.0"
+    cacheable: ClassVar[bool] = False
     guide: ClassVar[str] = ""
     card: ClassVar[dict[str, Any]] = {}
     input_ports: ClassVar[list[PortSpec]] = []

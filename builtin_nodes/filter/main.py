@@ -38,6 +38,7 @@ def _match(value: Any, operator: str, target: Any) -> bool:
 @register
 class FilterNode(BaseNode):
     type_name = "filter"
+    cacheable = True
     display_name = "过滤 / 去重"
     description = "按条件筛选数组、按字段去重并可限制数量。"
     category = "逻辑"

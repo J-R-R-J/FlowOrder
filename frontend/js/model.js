@@ -519,6 +519,7 @@ export function normalizeTemplate(raw) {
     if (node.muted === true) normalized.muted = true;
     if (node.bypassed === true) normalized.bypassed = true;
     if (node.collapsed === true) normalized.collapsed = true;
+    if (node.cache === true) normalized.cache = true;
     normalizedNodes.push(normalized);
   });
   const normalizedEdges = [];

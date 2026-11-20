@@ -138,6 +138,7 @@ def _apply_operation(operation: str, text: str, inputs, params, pattern, replace
 @register
 class TextNode(BaseNode):
     type_name = "text"
+    cacheable = True
     display_name = "文本处理"
     description = "对文本做拼接、分割、替换、正则抽取与截取。"
     category = "数据"
