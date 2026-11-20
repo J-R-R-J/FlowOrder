@@ -11,12 +11,12 @@ import binascii
 import mimetypes
 import os
 import re
-import time
 from pathlib import Path
 from typing import Any
 
 from .config import AppConfig, AppPaths
 from .safe_path import write_bytes
+from .upload_guard import UploadError, upload_quota_bytes, validate_upload
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff（）()\[\] ]+")
 DOWNLOAD_ROOTS = ("uploads", "outputs")
@@ -60,18 +60,30 @@ def save_upload(
         raise FileError("文件内容不是合法的 base64") from exc
     if len(raw) > config.storage.max_upload_mb * 1024 * 1024:
         raise FileError(f"文件超过 {config.storage.max_upload_mb} MB 上限")
+    existing = sum(
+        item.stat().st_size
+        for item in (paths.root / "uploads").glob("*")
+        if item.is_file()
+    )
     name = _safe_name(filename)
-    target = paths.root / "uploads" / name
-    if target.exists():
-        stem, suffix = target.stem, target.suffix
-        target = paths.root / "uploads" / f"{stem}-{time.strftime('%H%M%S')}{suffix}"
+    try:
+        stored_name, mime = validate_upload(
+            raw,
+            name,
+            existing_bytes=existing,
+            quota_bytes=upload_quota_bytes(config),
+        )
+    except UploadError as exc:
+        raise FileError(str(exc)) from exc
+    target = paths.root / "uploads" / stored_name
     write_bytes(target, raw, root=paths.root)
     return {
         "name": name,
+        "stored_name": stored_name,
         "path": f"uploads/{target.name}",
         "absolute_path": str(target),
         "size": len(raw),
-        "mime": mimetypes.guess_type(name)[0] or "application/octet-stream",
+        "mime": mime,
     }
 
 

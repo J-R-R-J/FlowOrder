@@ -59,6 +59,7 @@ class StorageConfig(BaseModel):
     retention_days: int = Field(default=7, ge=1, le=365)
     max_log_mb: int = Field(default=10, ge=1, le=500)
     max_upload_mb: int = Field(default=25, ge=1, le=200)
+    max_uploads_mb: int = Field(default=500, ge=50, le=10000)
     keep_uploads: bool = True
 
 
