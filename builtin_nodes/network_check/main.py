@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import time
 import urllib.parse
@@ -84,6 +85,22 @@ class NetworkCheckNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        if os.environ.get("FLOWORDER_IN_WORKER") != "1":
+            from backend.isolate import run_node_isolated
+
+            try:
+                timeout = float(self.params.get("timeout") or 10)
+            except (TypeError, ValueError):
+                timeout = 10.0
+            return run_node_isolated(
+                "network_check",
+                self.params,
+                inputs,
+                timeout=max(1.0, min(timeout, 120.0)) + 10,
+            )
+        return self._perform(inputs, context)
+
+    def _perform(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
         target = str(self.params.get("target") or "").strip()
         if not target:
             raise ValueError("请填写检测目标")

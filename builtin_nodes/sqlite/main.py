@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,27 @@ class SQLiteNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        if os.environ.get("FLOWORDER_IN_WORKER") != "1":
+            from backend.isolate import run_node_isolated
+
+            services = getattr(context, "services", {}) or {}
+            paths = services.get("paths")
+            if paths is None:
+                raise RuntimeError("SQLite 节点缺少数据目录服务")
+            try:
+                timeout = float(self.params.get("timeout") or 10)
+            except (TypeError, ValueError):
+                timeout = 10.0
+            return run_node_isolated(
+                "sqlite",
+                self.params,
+                inputs,
+                timeout=max(1.0, min(timeout, 60.0)) + 10,
+                data_dir=getattr(paths, "root", None),
+            )
+        return self._perform(inputs, context)
+
+    def _perform(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
         services = getattr(context, "services", {}) or {}
         paths = services.get("paths")
         if paths is None:
