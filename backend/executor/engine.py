@@ -243,6 +243,11 @@ class WorkflowExecutor:
                     if state.cancel_event.is_set():
                         break
                     node_id = ready.popleft()
+                    if nodes[node_id].get("muted"):
+                        statuses[node_id] = "skipped"
+                        state.node_states[node_id] = "skipped"
+                        ctx.emit_node(node_id, "skipped", error="节点已静音")
+                        continue
                     statuses[node_id] = "running"
                     state.node_states[node_id] = "running"
                     ctx.emit_node(node_id, "running")
@@ -416,6 +421,18 @@ class WorkflowExecutor:
         cls = self.resolve(node["type"])
         if cls is None:
             return False, None, f"未注册的节点类型：{node['type']}", 0
+        if node.get("bypassed"):
+            ports = list(getattr(cls, "output_ports", ()) or ())
+            value = inputs.get("input")
+            if value is None:
+                value = next(
+                    (item for key, item in inputs.items() if not str(key).startswith("_")),
+                    None,
+                )
+            output = {
+                (getattr(port, "name", None) or "output"): value for port in ports
+            } or {"output": value}
+            return True, output, None, 0
         instance: BaseNode | None = None
         finished = threading.Event()
         try:

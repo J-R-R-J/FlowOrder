@@ -116,6 +116,10 @@ def _normalize_nodes(
         }
         if label:
             node["label"] = label[:120]
+        if raw.get("muted") is True:
+            node["muted"] = True
+        if raw.get("bypassed") is True:
+            node["bypassed"] = True
         nodes.append(node)
     return nodes
 

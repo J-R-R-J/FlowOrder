@@ -118,6 +118,8 @@ export class Canvas {
     const height = nodeHeight(manifest, node);
     const element = makeElement('div', `node ${categoryClass(manifest.category)}`);
     if (manifest.missing) element.classList.add('missing');
+    if (node.muted) element.classList.add('muted');
+    if (node.bypassed) element.classList.add('bypassed');
     element.dataset.id = node.id;
     element.dataset.nodeType = node.type;
     element.style.left = `${node.x}px`;
@@ -135,6 +137,8 @@ export class Canvas {
     copy.append(title, type);
     const dot = makeElement('span', 'node-status-dot');
     head.append(icon, copy, dot);
+    const flag = node.muted ? 'MUTE' : node.bypassed ? 'BYPASS' : '';
+    if (flag) head.append(makeElement('span', `node-flag ${flag.toLowerCase()}`, flag));
     element.appendChild(head);
 
     if (hasCustomCard(manifest)) {

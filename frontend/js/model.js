@@ -515,6 +515,8 @@ export function normalizeTemplate(raw) {
       y: Number.isFinite(Number(node.y)) ? Number(node.y) : 110 + Math.floor(index / 3) * 150,
     };
     if (node.label) normalized.label = String(node.label);
+    if (node.muted === true) normalized.muted = true;
+    if (node.bypassed === true) normalized.bypassed = true;
     normalizedNodes.push(normalized);
   });
   const normalizedEdges = [];

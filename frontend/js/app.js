@@ -324,6 +324,23 @@ function bindKeyboard() {
       return;
     }
     if (editing) return;
+    if (modifier && (event.key.toLowerCase() === 'm' || event.key.toLowerCase() === 'b')) {
+      const nodeId = store.state.selection.nodeId;
+      const node = nodeId ? store.nodeById(nodeId) : null;
+      if (!node) return;
+      event.preventDefault();
+      const key = event.key.toLowerCase();
+      if (key === 'm') {
+        const enable = !node.muted;
+        store.updateNode(node.id, { muted: enable, bypassed: false }, { history: true });
+        notify(enable ? '已静音节点' : '已取消静音', 'info');
+      } else {
+        const enable = !node.bypassed;
+        store.updateNode(node.id, { bypassed: enable, muted: false }, { history: true });
+        notify(enable ? '已旁路节点' : '已取消旁路', 'info');
+      }
+      return;
+    }
     if (modifier && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       if (event.shiftKey) store.redo();

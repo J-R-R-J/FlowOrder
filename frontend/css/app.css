@@ -1462,4 +1462,17 @@ body.lightbox-open { overflow: hidden; }
   font: inherit;
 }
 .node-title-input:focus { outline: none; }
+.node.muted { opacity: .5; filter: grayscale(.6); }
+.node.bypassed { border-style: dashed; }
+.node-flag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: .08em;
+  background: var(--panel-2);
+  color: var(--text-4);
+}
+.node-flag.mute { color: var(--warning, #f5b84b); }
+.node-flag.bypass { color: var(--accent, #ff5900); }
 
