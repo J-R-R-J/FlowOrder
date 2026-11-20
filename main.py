@@ -42,6 +42,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--browser", action="store_true", help="改用系统默认浏览器打开"
     )
     parser.add_argument("--dev", action="store_true", help="开发模式（插件热重载）")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="store_true", help="显示版本并退出")
     return parser.parse_args(argv)
 
@@ -146,6 +147,10 @@ def _build_context(config, paths, version: str):
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.worker:
+        from backend.worker import run_worker
+
+        return run_worker()
     from backend import APP_TITLE, __version__
 
     if args.version:

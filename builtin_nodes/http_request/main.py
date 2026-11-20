@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.parse
 from typing import Any
@@ -56,6 +57,25 @@ class HttpRequestNode(BaseNode):
     }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        if os.environ.get("FLOWORDER_IN_WORKER") != "1":
+            from backend.isolate import run_node_isolated
+
+            services = getattr(context, "services", {}) or {}
+            paths = services.get("paths")
+            try:
+                timeout = float(self.params.get("timeout") or 20)
+            except (TypeError, ValueError):
+                timeout = 20.0
+            return run_node_isolated(
+                "http_request",
+                self.params,
+                inputs,
+                timeout=min(max(timeout, 1.0), 300.0) + 10,
+                data_dir=getattr(paths, "root", None),
+            )
+        return self._perform(inputs, context)
+
+    def _perform(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
         url = str(self.params.get("url") or "").strip()
         if not url:
             raise ValueError("请填写请求地址")

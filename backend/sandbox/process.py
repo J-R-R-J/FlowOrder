@@ -418,6 +418,12 @@ def run_sandboxed(
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:  # pragma: no cover
                 process.kill()
+        if process is not None:
+            for stream in (process.stdin, process.stdout, process.stderr):
+                try:
+                    stream.close()  # type: ignore[union-attr]
+                except (OSError, AttributeError):
+                    pass
         _close_handle(job)
 
 
