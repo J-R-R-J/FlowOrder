@@ -98,6 +98,20 @@ def parse_json(text: Any, default: Any = None) -> Any:
         return default
 
 
+def resolve_model(params: dict[str, Any], config: Any, provider: Any) -> str:
+    """按节点参数 → 默认模型 → 厂商首个模型解析模型名。"""
+    model = str(params.get("model") or "").strip()
+    if model:
+        return model
+    default_model = config.agent.default_model.strip()
+    if default_model and config.agent.default_provider != provider.id:
+        default_model = ""
+    model = default_model or (provider.models[0] if provider.models else "")
+    if not model:
+        raise ValueError("请填写模型名称")
+    return model
+
+
 def extract_json(text: str) -> Any:
     """从模型输出里尽量提取 JSON：纯 JSON、``` 代码块、首个 {...}/[...] 片段。"""
     try:

@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
-from backend.node_utils import extract_json, parse_json, pick_path, render_template
+from backend.node_utils import extract_json, parse_json, pick_path, render_template, resolve_model
 
 
 def _input_text(inputs: dict[str, Any], field: str = "") -> str:
@@ -52,19 +52,6 @@ def _resolve_query(params: dict[str, Any], inputs: dict[str, Any]) -> str:
     if raw_query:
         return render_template(raw_query, inputs).strip()
     return _input_text(inputs, str(params.get("input_field") or "").strip())
-
-
-def _resolve_model(params: dict[str, Any], config: Any, provider: Any) -> str:
-    model = str(params.get("model") or "").strip()
-    if model:
-        return model
-    default_model = config.agent.default_model.strip()
-    if default_model and config.agent.default_provider != provider.id:
-        default_model = ""
-    model = default_model or (provider.models[0] if provider.models else "")
-    if not model:
-        raise ValueError("请填写模型名称")
-    return model
 
 
 def _classify(parsed: dict[str, Any], text: str, categories: list[dict[str, str]]) -> tuple[int, str]:
@@ -162,7 +149,7 @@ class IntentNode(BaseNode):
             self.params.get("provider") or config.agent.default_provider or "deepseek"
         )
         provider = get_provider(provider_id)
-        model = _resolve_model(self.params, config, provider)
+        model = resolve_model(self.params, config, provider)
 
         catalog = "\n".join(
             f"{index + 1}. {item['label']}"
