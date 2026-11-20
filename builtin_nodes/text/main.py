@@ -31,6 +31,110 @@ def _source_text(self: Any, inputs: dict[str, Any]) -> str:
     return _plain_text(inputs.get("text") if inputs.get("text") is not None else inputs.get("input"))
 
 
+def _op_simple(text: str, transform) -> tuple[str, list, Any]:
+    return transform(text), [], None
+
+
+def _op_replace(text, inputs, params, pattern, replacement, flags):
+    if not pattern:
+        return text, [], None
+    if flags == 0:
+        return text.replace(pattern, replacement), [], None
+    return re.sub(re.escape(pattern), replacement, text, flags=flags), [], None
+
+
+def _op_regex_replace(text, inputs, params, pattern, replacement, flags):
+    if not pattern:
+        raise ValueError("正则替换需要填写 pattern")
+    try:
+        return re.sub(pattern, replacement, text, flags=flags), [], None
+    except re.error as exc:
+        raise ValueError(f"正则表达式不合法：{exc}") from exc
+
+
+def _op_regex_extract(text, inputs, params, pattern, replacement, flags):
+    if not pattern:
+        raise ValueError("正则抽取需要填写 pattern")
+    try:
+        found = re.findall(pattern, text, flags=flags)
+    except re.error as exc:
+        raise ValueError(f"正则表达式不合法：{exc}") from exc
+    items = [item if not isinstance(item, tuple) else list(item) for item in found]
+    rendered = "\n".join(
+        " | ".join(str(part) for part in item) if isinstance(item, list) else str(item)
+        for item in items
+    )
+    return rendered, items, None
+
+
+def _op_split(text, inputs, params, pattern, replacement, flags):
+    items = text.split(pattern) if pattern else text.split()
+    items = [item.strip() for item in items if str(item).strip()]
+    if bool(params.get("dedupe", True)):
+        items = list(dict.fromkeys(items))
+    return "\n".join(str(item) for item in items), items, None
+
+
+def _op_join(text, inputs, params, pattern, replacement, flags):
+    raw = inputs.get("items")
+    if raw is None:
+        raw = parse_json(text, None)
+    if isinstance(raw, dict):
+        raw = raw.get("items", [raw])
+    items = parse_list(raw)
+    separator = str(params.get("separator") or ", ")
+    return separator.join(str(item) for item in items), items, None
+
+
+def _op_substring(text, inputs, params, pattern, replacement, flags):
+    start = int(params.get("start") or 0)
+    raw_end = params.get("end")
+    end = int(raw_end if raw_end is not None else -1)
+    return (text[start:] if end < 0 else text[start:end]), [], None
+
+
+def _op_strip_html(text, inputs, params, pattern, replacement, flags):
+    text = re.sub(r"<script[\s\S]*?</script>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"<style[\s\S]*?</style>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return html.unescape(re.sub(r"[ \t\r\f\v]+", " ", text)).strip(), [], None
+
+
+def _op_length(text, inputs, params, pattern, replacement, flags):
+    size = len(text)
+    return str(size), [size], None
+
+
+def _op_json_pretty(text, inputs, params, pattern, replacement, flags):
+    parsed = parse_json(text, None)
+    if parsed is None:
+        raise ValueError("输入不是合法 JSON")
+    return json.dumps(parsed, ensure_ascii=False, indent=2), [], parsed
+
+
+_OPS = {
+    "trim": lambda text, *_: _op_simple(text, str.strip),
+    "upper": lambda text, *_: _op_simple(text, str.upper),
+    "lower": lambda text, *_: _op_simple(text, str.lower),
+    "replace": _op_replace,
+    "regex_replace": _op_regex_replace,
+    "regex_extract": _op_regex_extract,
+    "split": _op_split,
+    "join": _op_join,
+    "substring": _op_substring,
+    "strip_html": _op_strip_html,
+    "length": _op_length,
+    "json_pretty": _op_json_pretty,
+}
+
+
+def _apply_operation(operation: str, text: str, inputs, params, pattern, replacement, flags):
+    handler = _OPS.get(operation)
+    if handler is None:
+        raise ValueError(f"未知文本处理方式：{operation}")
+    return handler(text, inputs, params, pattern, replacement, flags)
+
+
 @register
 class TextNode(BaseNode):
     type_name = "text"
@@ -64,81 +168,16 @@ class TextNode(BaseNode):
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
         operation = str(self.params.get("operation") or "trim")
         text = _source_text(self, inputs)
-        pattern = str(self.params.get("pattern") or "")
-        replacement = str(self.params.get("replacement") or "")
         flags = 0 if bool(self.params.get("case_sensitive", False)) else re.IGNORECASE
-        items: list[Any] = []
-        parsed: Any = None
-
-        if operation == "trim":
-            text = text.strip()
-        elif operation == "upper":
-            text = text.upper()
-        elif operation == "lower":
-            text = text.lower()
-        elif operation == "replace":
-            if pattern:
-                text = (
-                    text.replace(pattern, replacement)
-                    if flags == 0
-                    else re.sub(re.escape(pattern), replacement, text, flags=flags)
-                )
-        elif operation == "regex_replace":
-            if not pattern:
-                raise ValueError("正则替换需要填写 pattern")
-            try:
-                text = re.sub(pattern, replacement, text, flags=flags)
-            except re.error as exc:
-                raise ValueError(f"正则表达式不合法：{exc}") from exc
-        elif operation == "regex_extract":
-            if not pattern:
-                raise ValueError("正则抽取需要填写 pattern")
-            try:
-                found = re.findall(pattern, text, flags=flags)
-            except re.error as exc:
-                raise ValueError(f"正则表达式不合法：{exc}") from exc
-            items = [item if not isinstance(item, tuple) else list(item) for item in found]
-            text = "\n".join(
-                " | ".join(str(part) for part in item) if isinstance(item, list) else str(item)
-                for item in items
-            )
-        elif operation == "split":
-            if pattern:
-                items = text.split(pattern)
-            else:
-                items = text.split()
-            items = [item.strip() for item in items if str(item).strip()]
-            if bool(self.params.get("dedupe", True)):
-                items = list(dict.fromkeys(items))
-            text = "\n".join(str(item) for item in items)
-        elif operation == "join":
-            raw = inputs.get("items")
-            if raw is None:
-                raw = parse_json(text, None)
-            if isinstance(raw, dict):
-                raw = raw.get("items", [raw])
-            items = parse_list(raw)
-            text = str(self.params.get("separator") or ", ").join(str(item) for item in items)
-        elif operation == "substring":
-            start = int(self.params.get("start") or 0)
-            end = int(self.params.get("end") if self.params.get("end") is not None else -1)
-            text = text[start:] if end < 0 else text[start:end]
-        elif operation == "strip_html":
-            text = re.sub(r"<script[\s\S]*?</script>", "", text, flags=re.IGNORECASE)
-            text = re.sub(r"<style[\s\S]*?</style>", "", text, flags=re.IGNORECASE)
-            text = re.sub(r"<[^>]+>", " ", text)
-            text = html.unescape(re.sub(r"[ \t\r\f\v]+", " ", text)).strip()
-        elif operation == "length":
-            items = [len(text)]
-            text = str(len(text))
-        elif operation == "json_pretty":
-            parsed = parse_json(text, None)
-            if parsed is None:
-                raise ValueError("输入不是合法 JSON")
-            text = json.dumps(parsed, ensure_ascii=False, indent=2)
-        else:
-            raise ValueError(f"未知文本处理方式：{operation}")
-
+        text, items, parsed = _apply_operation(
+            operation,
+            text,
+            inputs,
+            self.params,
+            str(self.params.get("pattern") or ""),
+            str(self.params.get("replacement") or ""),
+            flags,
+        )
         max_chars = int(self.params.get("max_chars") or 0)
         if max_chars > 0 and len(text) > max_chars:
             text = text[:max_chars] + "…"

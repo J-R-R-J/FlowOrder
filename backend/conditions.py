@@ -34,6 +34,57 @@ def truthy(value: Any) -> bool:
     return bool(value)
 
 
+def _equals(value: Any, target: Any, case_sensitive: bool) -> bool:
+    left, right = value, target
+    if isinstance(left, (int, float)) and not isinstance(left, bool):
+        try:
+            left, right = float(left), float(target)
+        except (TypeError, ValueError):
+            pass
+    elif isinstance(left, bool):
+        right = str(target).strip().lower() in {"1", "true", "yes", "on"}
+    elif isinstance(left, str):
+        left, right = str(left), str(target)
+        if not case_sensitive:
+            left, right = left.lower(), right.lower()
+    return left == right
+
+
+def _contains(value: Any, target: Any, case_sensitive: bool) -> bool:
+    if isinstance(value, (list, tuple)):
+        return any(str(target) in str(item) for item in value)
+    left, right = str(value), str(target)
+    if not case_sensitive:
+        left, right = left.lower(), right.lower()
+    return right in left
+
+
+def _starts_ends(value: Any, target: Any, operator: str, case_sensitive: bool) -> bool:
+    left, right = str(value), str(target)
+    if not case_sensitive:
+        left, right = left.lower(), right.lower()
+    return left.startswith(right) if operator == "starts_with" else left.endswith(right)
+
+
+def _membership(value: Any, target: Any, case_sensitive: bool) -> bool:
+    if isinstance(target, (list, tuple, set)):
+        return any(_equals(value, item, case_sensitive) for item in target)
+    return _contains(target, value, case_sensitive)
+
+
+def _numeric_compare(value: Any, target: Any, operator: str) -> bool:
+    try:
+        left, right = float(value), float(target)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{operator} 比较要求两边都是数字") from exc
+    return {
+        "gt": left > right,
+        "gte": left >= right,
+        "lt": left < right,
+        "lte": left <= right,
+    }[operator]
+
+
 def compare(value: Any, operator: str, target: Any, case_sensitive: bool = False) -> bool:
     """比较一个值；行为与旧版 switch 节点保持一致，并补充 in / empty 语义。"""
     operator = str(operator or "truthy")
@@ -46,58 +97,24 @@ def compare(value: Any, operator: str, target: Any, case_sensitive: bool = False
     if operator == "not_exists":
         return value is None
     if operator in {"equals", "not_equals"}:
-        left, right = value, target
-        if isinstance(left, (int, float)) and not isinstance(left, bool):
-            try:
-                left, right = float(left), float(target)
-            except (TypeError, ValueError):
-                pass
-        elif isinstance(left, bool):
-            right = str(target).strip().lower() in {"1", "true", "yes", "on"}
-        elif isinstance(left, str):
-            left, right = str(left), str(target)
-            if not case_sensitive:
-                left, right = left.lower(), right.lower()
-        result = left == right
-        return not result if operator == "not_equals" else result
+        matched = _equals(value, target, case_sensitive)
+        return not matched if operator == "not_equals" else matched
     if operator == "contains":
-        if isinstance(value, (list, tuple)):
-            return any(str(target) in str(item) for item in value)
-        left, right = str(value), str(target)
-        if not case_sensitive:
-            left, right = left.lower(), right.lower()
-        return right in left
+        return _contains(value, target, case_sensitive)
     if operator == "not_contains":
-        return not compare(value, "contains", target, case_sensitive)
+        return not _contains(value, target, case_sensitive)
     if operator in {"starts_with", "ends_with"}:
-        left, right = str(value), str(target)
-        if not case_sensitive:
-            left, right = left.lower(), right.lower()
-        return left.startswith(right) if operator == "starts_with" else left.endswith(right)
+        return _starts_ends(value, target, operator, case_sensitive)
     if operator == "regex":
         try:
             return re.search(str(target), str(value), 0 if case_sensitive else re.IGNORECASE) is not None
         except re.error as exc:
             raise ValueError(f"正则表达式不合法：{exc}") from exc
     if operator in {"in", "not_in"}:
-        if isinstance(target, (list, tuple, set)):
-            found = any(
-                compare(value, "equals", item, case_sensitive) for item in target
-            )
-        else:
-            found = compare(target, "contains", value, case_sensitive)
+        found = _membership(value, target, case_sensitive)
         return found if operator == "in" else not found
     if operator in {"gt", "gte", "lt", "lte"}:
-        try:
-            left, right = float(value), float(target)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{operator} 比较要求两边都是数字") from exc
-        return {
-            "gt": left > right,
-            "gte": left >= right,
-            "lt": left < right,
-            "lte": left <= right,
-        }[operator]
+        return _numeric_compare(value, target, operator)
     raise ValueError(f"未知判断方式：{operator}")
 
 

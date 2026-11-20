@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import re
 from typing import Any
 
-from backend.conditions import truthy
+from backend.conditions import compare
 from backend.node_base import BaseNode, PortSpec, register
 
 
@@ -65,55 +64,9 @@ class ConditionNode(BaseNode):
         operator = str(self.params.get("operator") or "truthy")
         target = str(self.params.get("value") or "")
         case_sensitive = bool(self.params.get("case_sensitive", False))
-
-        if operator == "truthy":
-            result = truthy(value)
-        elif operator in {"equals", "not_equals"}:
-            left, right = self._compare_values(value, target, case_sensitive)
-            result = left == right
-            if operator == "not_equals":
-                result = not result
-        elif operator == "contains":
-            if isinstance(value, (list, tuple)):
-                result = any(str(target) in str(item) for item in value)
-            else:
-                haystack = str(value)
-                needle = target
-                if not case_sensitive:
-                    haystack, needle = haystack.lower(), needle.lower()
-                result = needle in haystack
-        elif operator == "regex":
-            flags = 0 if case_sensitive else re.IGNORECASE
-            try:
-                result = re.search(target, str(value), flags) is not None
-            except re.error as exc:
-                raise ValueError(f"正则表达式不合法：{exc}") from exc
-        elif operator in {"gt", "lt"}:
-            try:
-                left_number = float(value)
-                right_number = float(target)
-            except (TypeError, ValueError) as exc:
-                raise ValueError("gt/lt 比较要求两边都是数字") from exc
-            result = left_number > right_number if operator == "gt" else left_number < right_number
-        else:
-            raise ValueError(f"未知判断方式：{operator}")
-
+        result = compare(value, operator, target, case_sensitive)
         context.log("", f"条件判断 {operator} → {result}", "info")
         return {"result": bool(result), "value": value}
-
-    @staticmethod
-    def _compare_values(value: Any, target: str, case_sensitive: bool) -> tuple[Any, Any]:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            try:
-                return float(value), float(target)
-            except ValueError:
-                return value, target
-        if isinstance(value, bool):
-            return value, target.strip().lower() in {"1", "true", "yes", "on"}
-        left, right = str(value), str(target)
-        if not case_sensitive:
-            left, right = left.lower(), right.lower()
-        return left, right
 
     def on_close(self) -> None:
         pass

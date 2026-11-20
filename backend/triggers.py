@@ -184,6 +184,40 @@ def match_process(name: str, text: str, exact: bool = False) -> bool:
     return current == wanted if exact else wanted in current
 
 
+def _snapshot(record: dict[str, Any]) -> str:
+    return json.dumps(record, ensure_ascii=False, sort_keys=True)
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _transition(
+    mode: str,
+    *,
+    current: bool,
+    was: bool,
+    active_mode: str,
+    start_mode: str,
+    stop_mode: str,
+    active_reason: str,
+    start_reason: str,
+    stop_reason: str,
+) -> tuple[bool, str]:
+    if mode == active_mode and current:
+        return True, active_reason
+    if mode == start_mode and current and not was:
+        return True, start_reason
+    if mode == stop_mode and was and not current:
+        return True, stop_reason
+    return False, ""
+
+
 class TriggerService:
     def __init__(
         self,
@@ -322,88 +356,116 @@ class TriggerService:
     async def _evaluate(self, item: dict[str, Any], now: datetime) -> None:
         key = item["key"]
         record = self._record(key)
-        before = json.dumps(record, ensure_ascii=False, sort_keys=True)
+        before = _snapshot(record)
         params = item.get("params") or {}
-        fire = False
-        reason = ""
-        mode = str(params.get("mode") or "")
-        # “持续运行/持续存在”条件会在每轮都成立，加 5 分钟冷却，避免刷屏式启动。
-        if item["type"] in {"process_trigger", "window_trigger"} and mode in {"running", "present"}:
-            last_raw = record.get("last_fired")
-            if last_raw:
-                try:
-                    if now - datetime.fromisoformat(str(last_raw)) < timedelta(minutes=5):
-                        return
-                except ValueError:
-                    pass
-        if item["type"] == "schedule_trigger":
-            if not self.config.automation.schedule_enabled:
-                return
-            last_raw = record.get("last_fired")
-            last = None
-            if last_raw:
-                try:
-                    last = datetime.fromisoformat(str(last_raw))
-                except ValueError:
-                    last = None
-            if schedule_due(params, last, now):
-                fire = True
-                reason = "定时"
-        elif item["type"] == "process_trigger":
-            if not self.config.automation.process_enabled:
-                return
-            target = str(params.get("process_name") or "")
-            exact = bool(params.get("exact", False))
-            running = any(match_process(name, target, exact) for name in self._processes)
-            was = bool(record.get("process_running", False))
-            mode = str(params.get("mode") or "started")
-            if mode == "running" and running:
-                fire = True
-                reason = "进程运行中"
-            elif mode == "started" and running and not was:
-                fire = True
-                reason = "进程启动"
-            elif mode == "stopped" and was and not running:
-                fire = True
-                reason = "进程退出"
-            record["process_running"] = running
-            self._state[key] = record
-        elif item["type"] == "window_trigger":
-            if not self.config.automation.process_enabled:
-                return
-            contains = str(params.get("title_contains") or "").strip().lower()
-            matched = bool(contains and contains in self._window.lower())
-            was = bool(record.get("window_matched", False))
-            mode = str(params.get("mode") or "appeared")
-            if mode == "present" and matched:
-                fire = True
-                reason = "窗口存在"
-            elif mode == "appeared" and matched and not was:
-                fire = True
-                reason = "窗口出现"
-            elif mode == "disappeared" and was and not matched:
-                fire = True
-                reason = "窗口消失"
-            record["window_matched"] = matched
-            record["window_title"] = self._window[:200]
-            self._state[key] = record
+        if self._repeat_cooldown(item, record, now):
+            return
+        fire, reason = self._condition_met(item, record, params, now)
         if not fire:
-            if json.dumps(record, ensure_ascii=False, sort_keys=True) != before:
+            if _snapshot(record) != before:
                 self._save_state()
             return
-        # 同一模板正在运行时不叠加触发（除了“运行中”模式本身也限制为每轮一次）。
-        active = [
-            run
-            for run in self.runs.list(50)
-            if str(run.get("template_id")) == str(item["template_id"])
-            and run.get("status") in {"queued", "running", "cancelling"}
-        ]
-        if active:
+        if self._has_active_run(item["template_id"]):
             return
+        self._mark_fired(key, record, reason)
+        await self._start_template(item, reason)
+
+    def _repeat_cooldown(
+        self, item: dict[str, Any], record: dict[str, Any], now: datetime
+    ) -> bool:
+        """持续运行/存在条件每轮都成立，5 分钟内不重复触发。"""
+        mode = str((item.get("params") or {}).get("mode") or "")
+        if item["type"] not in {"process_trigger", "window_trigger"}:
+            return False
+        if mode not in {"running", "present"}:
+            return False
+        last = _parse_time(record.get("last_fired"))
+        return bool(last and now - last < timedelta(minutes=5))
+
+    def _condition_met(
+        self,
+        item: dict[str, Any],
+        record: dict[str, Any],
+        params: dict[str, Any],
+        now: datetime,
+    ) -> tuple[bool, str]:
+        if item["type"] == "schedule_trigger":
+            return self._check_schedule(record, params, now)
+        if item["type"] == "process_trigger":
+            return self._check_process(item["key"], record, params)
+        if item["type"] == "window_trigger":
+            return self._check_window(item["key"], record, params)
+        return False, ""
+
+    def _check_schedule(
+        self, record: dict[str, Any], params: dict[str, Any], now: datetime
+    ) -> tuple[bool, str]:
+        if not self.config.automation.schedule_enabled:
+            return False, ""
+        if schedule_due(params, _parse_time(record.get("last_fired")), now):
+            return True, "定时"
+        return False, ""
+
+    def _check_process(
+        self, key: str, record: dict[str, Any], params: dict[str, Any]
+    ) -> tuple[bool, str]:
+        if not self.config.automation.process_enabled:
+            return False, ""
+        target = str(params.get("process_name") or "")
+        exact = bool(params.get("exact", False))
+        running = any(match_process(name, target, exact) for name in self._processes)
+        was = bool(record.get("process_running", False))
+        record["process_running"] = running
+        self._state[key] = record
+        return _transition(
+            str(params.get("mode") or "started"),
+            current=running,
+            was=was,
+            active_reason="进程运行中",
+            start_reason="进程启动",
+            stop_reason="进程退出",
+            active_mode="running",
+            start_mode="started",
+            stop_mode="stopped",
+        )
+
+    def _check_window(
+        self, key: str, record: dict[str, Any], params: dict[str, Any]
+    ) -> tuple[bool, str]:
+        if not self.config.automation.process_enabled:
+            return False, ""
+        contains = str(params.get("title_contains") or "").strip().lower()
+        matched = bool(contains and contains in self._window.lower())
+        was = bool(record.get("window_matched", False))
+        record["window_matched"] = matched
+        record["window_title"] = self._window[:200]
+        self._state[key] = record
+        return _transition(
+            str(params.get("mode") or "appeared"),
+            current=matched,
+            was=was,
+            active_reason="窗口存在",
+            start_reason="窗口出现",
+            stop_reason="窗口消失",
+            active_mode="present",
+            start_mode="appeared",
+            stop_mode="disappeared",
+        )
+
+    def _has_active_run(self, template_id: str) -> bool:
+        return any(
+            str(run.get("template_id")) == str(template_id)
+            and run.get("status") in {"queued", "running", "cancelling"}
+            for run in self.runs.list(50)
+        )
+
+    def _mark_fired(self, key: str, record: dict[str, Any], reason: str) -> None:
         record["last_fired"] = now_iso()
         record["last_reason"] = reason
         self._state[key] = record
         self._save_state()
+
+    async def _start_template(self, item: dict[str, Any], reason: str) -> None:
         template = self.templates.get(str(item["template_id"]))
         if not template:
             return

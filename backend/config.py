@@ -230,51 +230,46 @@ def _env_dev_mode() -> bool | None:
     return None
 
 
-def load_config(
-    paths: AppPaths,
-    *,
-    cli_port: int | None = None,
-    cli_port_mode: str | None = None,
-    cli_dev: bool | None = None,
-) -> tuple[AppConfig, list[str]]:
-    """读取并合并配置，返回 (配置, 警告列表)。"""
+def _load_existing_config(path: Path) -> tuple[AppConfig, list[str], bool]:
+    """读取配置；返回 (config, warnings, 是否需要落盘)。"""
     warnings: list[str] = []
-    path = paths.config_path
     config = AppConfig()
-    migrated = False
-
-    if path.exists():
-        try:
-            raw = read_json(path)
-            config = AppConfig.model_validate(raw)
-            # 0.1 的默认窗口在 125% DPI 下会让画布过窄、节点文字过小；
-            # 仅当用户仍停留在旧默认尺寸时迁移，保留自定义尺寸。
-            if config.schemaVersion < 2:
-                if config.ui.width == 1280 and config.ui.height == 800:
-                    config.ui.width = 1400
-                config.schemaVersion = 2
-                migrated = True
-        except (OSError, ValueError, ValidationError) as exc:
-            warnings.append(f"配置文件解析失败，已使用默认配置：{exc}")
-            log.warning("配置文件解析失败：%s", exc)
-            try:
-                backup = path.with_suffix(path.suffix + ".bad")
-                backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-            except OSError:
-                pass
-            config = AppConfig()
-    else:
+    if not path.exists():
         warnings.append("首次启动，已生成默认配置")
-        save_config(paths, config)
+        return config, warnings, True
+    try:
+        raw = read_json(path)
+        config = AppConfig.model_validate(raw)
+        # 0.1 的默认窗口在 125% DPI 下会让画布过窄、节点文字过小；
+        # 仅当用户仍停留在旧默认尺寸时迁移，保留自定义尺寸。
+        if config.schemaVersion < 2:
+            if config.ui.width == 1280 and config.ui.height == 800:
+                config.ui.width = 1400
+            config.schemaVersion = 2
+            warnings.append("已将旧版默认窗口宽度迁移为 1400，提升画布可读性")
+            return config, warnings, True
+    except (OSError, ValueError, ValidationError) as exc:
+        warnings.append(f"配置文件解析失败，已使用默认配置：{exc}")
+        log.warning("配置文件解析失败：%s", exc)
+        try:
+            backup = path.with_suffix(path.suffix + ".bad")
+            backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        except OSError:
+            pass
+        config = AppConfig()
+    return config, warnings, False
 
-    if migrated:
-        warnings.append("已将旧版默认窗口宽度迁移为 1400，提升画布可读性")
-        save_config(paths, config)
 
+def _apply_overrides(
+    config: AppConfig,
+    *,
+    cli_port: int | None,
+    cli_port_mode: str | None,
+    cli_dev: bool | None,
+) -> None:
     env_port = _env_port()
     env_mode = _env_port_mode()
     env_dev = _env_dev_mode()
-
     if env_port is not None:
         config.server.port = env_port
     if env_mode is not None:
@@ -287,10 +282,27 @@ def load_config(
         config.server.port_mode = cli_port_mode  # type: ignore[assignment]
     if cli_dev is not None:
         config.dev_mode = cli_dev
-
     if config.server.host != HOST:
-        warnings.append("host 只能绑定 127.0.0.1，已强制修正")
         config.server.host = HOST
+
+
+def load_config(
+    paths: AppPaths,
+    *,
+    cli_port: int | None = None,
+    cli_port_mode: str | None = None,
+    cli_dev: bool | None = None,
+) -> tuple[AppConfig, list[str]]:
+    """读取并合并配置，返回 (配置, 警告列表)。"""
+    config, warnings, save_needed = _load_existing_config(paths.config_path)
+    if save_needed:
+        save_config(paths, config)
+    host_before = config.server.host
+    _apply_overrides(
+        config, cli_port=cli_port, cli_port_mode=cli_port_mode, cli_dev=cli_dev
+    )
+    if host_before != HOST:
+        warnings.append("host 只能绑定 127.0.0.1，已强制修正")
     return config, warnings
 
 

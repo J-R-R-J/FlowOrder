@@ -103,25 +103,32 @@ def _image_name(pid: int) -> str:
 
 
 def _list_pids(target: str) -> list[int]:
-    if os.name != "nt":
-        try:
-            result = subprocess.run(["ps", "-eo", "pid=,comm="], capture_output=True, check=False)
-        except OSError:
-            return []
-        pids = []
-        wanted = _normalized(Path(target).name)
-        for line in _decode(result.stdout).splitlines():
-            parts = line.strip().split(None, 1)
-            if len(parts) != 2:
-                continue
-            pid_text, command = parts
-            if _normalized(Path(command).name) == wanted:
-                try:
-                    pids.append(int(pid_text))
-                except ValueError:
-                    continue
-        return pids
+    if os.name == "nt":
+        return _list_pids_windows(target)
+    return _list_pids_posix(target)
 
+
+def _list_pids_posix(target: str) -> list[int]:
+    try:
+        result = subprocess.run(["ps", "-eo", "pid=,comm="], capture_output=True, check=False)
+    except OSError:
+        return []
+    pids = []
+    wanted = _normalized(Path(target).name)
+    for line in _decode(result.stdout).splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        pid_text, command = parts
+        if _normalized(Path(command).name) == wanted:
+            try:
+                pids.append(int(pid_text))
+            except ValueError:
+                continue
+    return pids
+
+
+def _list_pids_windows(target: str) -> list[int]:
     try:
         result = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, check=False)
     except OSError:

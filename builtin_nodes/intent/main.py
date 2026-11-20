@@ -22,6 +22,76 @@ def _input_text(inputs: dict[str, Any], field: str = "") -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _parse_categories(raw_categories: Any) -> list[dict[str, str]]:
+    if isinstance(raw_categories, dict):
+        raw_categories = raw_categories.get("categories", [])
+    if not isinstance(raw_categories, list):
+        raise ValueError("分类定义必须是 JSON 数组")
+    categories: list[dict[str, str]] = []
+    for item in raw_categories[:8]:
+        if isinstance(item, str):
+            categories.append({"label": item, "description": ""})
+            continue
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or item.get("name") or "").strip()
+        if label:
+            categories.append(
+                {
+                    "label": label,
+                    "description": str(item.get("description") or item.get("desc") or ""),
+                }
+            )
+    if not categories:
+        raise ValueError("请至少配置一个分类")
+    return categories
+
+
+def _resolve_query(params: dict[str, Any], inputs: dict[str, Any]) -> str:
+    raw_query = str(params.get("query") or "").strip()
+    if raw_query:
+        return render_template(raw_query, inputs).strip()
+    return _input_text(inputs, str(params.get("input_field") or "").strip())
+
+
+def _resolve_model(params: dict[str, Any], config: Any, provider: Any) -> str:
+    model = str(params.get("model") or "").strip()
+    if model:
+        return model
+    default_model = config.agent.default_model.strip()
+    if default_model and config.agent.default_provider != provider.id:
+        default_model = ""
+    model = default_model or (provider.models[0] if provider.models else "")
+    if not model:
+        raise ValueError("请填写模型名称")
+    return model
+
+
+def _classify(parsed: dict[str, Any], text: str, categories: list[dict[str, str]]) -> tuple[int, str]:
+    classification_id = 0
+    for key in ("classificationId", "classification_id", "id", "index", "categoryId"):
+        try:
+            candidate = int(parsed.get(key))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= candidate <= len(categories):
+            classification_id = candidate
+            break
+    label = str(parsed.get("label") or parsed.get("intent") or "").strip()
+    if not classification_id and label:
+        for index, item in enumerate(categories):
+            if item["label"].lower() == label.lower():
+                return index + 1, item["label"]
+    if not classification_id:
+        lowered = str(text or "").lower()
+        for index, item in enumerate(categories):
+            if item["label"].lower() in lowered:
+                return index + 1, item["label"]
+    if classification_id:
+        return classification_id, categories[classification_id - 1]["label"]
+    return 0, label or "未命中"
+
+
 @register
 class IntentNode(BaseNode):
     type_name = "intent"
@@ -83,35 +153,8 @@ class IntentNode(BaseNode):
             raise RuntimeError("意图识别节点缺少运行服务（config/secrets）")
 
         raw_categories = parse_json(self.params.get("categories"), [])
-        if isinstance(raw_categories, dict):
-            raw_categories = raw_categories.get("categories", [])
-        if not isinstance(raw_categories, list):
-            raise ValueError("分类定义必须是 JSON 数组")
-        categories: list[dict[str, str]] = []
-        for item in raw_categories[:8]:
-            if isinstance(item, str):
-                categories.append({"label": item, "description": ""})
-            elif isinstance(item, dict):
-                label = str(item.get("label") or item.get("name") or "").strip()
-                if label:
-                    categories.append(
-                        {
-                            "label": label,
-                            "description": str(
-                                item.get("description") or item.get("desc") or ""
-                            ),
-                        }
-                    )
-        if not categories:
-            raise ValueError("请至少配置一个分类")
-
-        field = str(self.params.get("input_field") or "").strip()
-        raw_query = str(self.params.get("query") or "").strip()
-        query = (
-            render_template(raw_query, inputs).strip()
-            if raw_query
-            else _input_text(inputs, field)
-        )
+        categories = _parse_categories(raw_categories)
+        query = _resolve_query(self.params, inputs)
         if not query.strip():
             raise ValueError("分类输入为空")
 
@@ -119,14 +162,7 @@ class IntentNode(BaseNode):
             self.params.get("provider") or config.agent.default_provider or "deepseek"
         )
         provider = get_provider(provider_id)
-        model = str(self.params.get("model") or "").strip()
-        if not model:
-            default_model = config.agent.default_model.strip()
-            if default_model and config.agent.default_provider != provider.id:
-                default_model = ""
-            model = default_model or (provider.models[0] if provider.models else "")
-        if not model:
-            raise ValueError("请填写模型名称")
+        model = _resolve_model(self.params, config, provider)
 
         catalog = "\n".join(
             f"{index + 1}. {item['label']}"
@@ -164,32 +200,7 @@ class IntentNode(BaseNode):
         if not isinstance(parsed, dict):
             parsed = {}
 
-        classification_id = 0
-        for key in ("classificationId", "classification_id", "id", "index", "categoryId"):
-            try:
-                candidate = int(parsed.get(key))
-            except (TypeError, ValueError):
-                continue
-            if 1 <= candidate <= len(categories):
-                classification_id = candidate
-                break
-        label = str(parsed.get("label") or parsed.get("intent") or "").strip()
-        if not classification_id and label:
-            for index, item in enumerate(categories):
-                if item["label"].lower() == label.lower():
-                    classification_id = index + 1
-                    break
-        if not classification_id:
-            lowered = (result["text"] or "").lower()
-            for index, item in enumerate(categories):
-                if item["label"].lower() in lowered:
-                    classification_id = index + 1
-                    label = item["label"]
-                    break
-        if classification_id:
-            label = categories[classification_id - 1]["label"]
-        else:
-            label = label or "未命中"
+        classification_id, label = _classify(parsed, result["text"], categories)
         reason = str(parsed.get("reason") or "").strip()[:500]
         port = f"case_{classification_id}" if 1 <= classification_id <= 4 else "else"
         context.log(

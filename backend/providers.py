@@ -277,6 +277,37 @@ def _strip_optional(payload: dict[str, Any]) -> dict[str, Any]:
     return changed
 
 
+def _http_error_message(raw: bytes, api_key: str) -> tuple[dict[str, Any], str]:
+    try:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        data = {}
+    message = ""
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or error.get("code") or "")
+        elif error:
+            message = str(error)
+        message = message or str(data.get("message") or data.get("detail") or "")
+    message = message or raw.decode("utf-8", errors="replace")[:500]
+    if api_key:
+        message = message.replace(api_key, "***")
+    return data if isinstance(data, dict) else {}, message
+
+
+def _decode_json_response(raw: bytes, status: int) -> dict[str, Any]:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        snippet = raw.decode("utf-8", errors="replace")[:500]
+        raise ProviderProtocolError(f"响应不是 JSON：{snippet}") from exc
+    if not isinstance(data, dict):
+        raise ProviderProtocolError("响应 JSON 不是对象")
+    data.setdefault("_http_status", status)
+    return data
+
+
 def _post_json(
     url: str,
     payload: dict[str, Any],
@@ -294,7 +325,7 @@ def _post_json(
             "Content-Type": "application/json; charset=utf-8",
             "Authorization": f"Bearer {api_key}",
             "Accept": "application/json",
-            "User-Agent": "FlowOrder/0.2 (+local)",
+            "User-Agent": "FlowOrder/0.6 (+local)",
         },
     )
     opener = build_opener(config.network, store)
@@ -305,34 +336,11 @@ def _post_json(
             status = int(response.status)
     except urllib.error.HTTPError as exc:
         raw = exc.read(4 * 1024 * 1024)
-        status = int(exc.code)
-        try:
-            data = json.loads(raw.decode("utf-8", errors="replace"))
-        except ValueError:
-            data = {}
-        message = ""
-        if isinstance(data, dict):
-            error = data.get("error")
-            if isinstance(error, dict):
-                message = str(error.get("message") or error.get("code") or "")
-            elif error:
-                message = str(error)
-            message = message or str(data.get("message") or data.get("detail") or "")
-        message = message or raw.decode("utf-8", errors="replace")[:500]
-        if api_key:
-            message = message.replace(api_key, "***")
-        raise ProviderHTTPError(status, message or f"HTTP {status}", data) from exc
+        data, message = _http_error_message(raw, api_key)
+        raise ProviderHTTPError(int(exc.code), message or f"HTTP {exc.code}", data) from exc
     except urllib.error.URLError as exc:
         raise ProviderNetworkError(describe_error(exc).replace(api_key, "***")) from exc
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except ValueError as exc:
-        snippet = raw.decode("utf-8", errors="replace")[:500]
-        raise ProviderProtocolError(f"响应不是 JSON：{snippet}") from exc
-    if not isinstance(data, dict):
-        raise ProviderProtocolError("响应 JSON 不是对象")
-    data.setdefault("_http_status", status)
-    return data
+    return _decode_json_response(raw, status)
 
 
 class ProviderError(RuntimeError):
@@ -355,6 +363,120 @@ class ProviderProtocolError(ProviderError):
     pass
 
 
+def _resolve_chat_key(provider: Provider, store: SecretStore, api_key: str | None) -> str:
+    key = (api_key or "").strip() or resolve_api_key(provider, store)
+    if provider.requires_key and not key:
+        envs = " / ".join(provider.env_names)
+        raise ValueError(
+            f"{provider.name} 尚未配置 API Key。请到「设置 → 模型与密钥」加密保存，"
+            f"或设置环境变量 {envs}。"
+        )
+    return key or "ollama"
+
+
+def _chat_attempts(
+    provider: Provider,
+    *,
+    model: str,
+    messages: list[dict[str, Any]],
+    temperature: float | None,
+    max_tokens: int | None,
+    reasoning_effort: str,
+    response_format: str,
+) -> list[dict[str, Any]]:
+    payload = build_payload(
+        provider,
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+        response_format=response_format,
+    )
+    return [
+        payload,
+        _strip_optional(payload),
+        {"model": model, "messages": messages, "stream": False},
+    ]
+
+
+def _retryable_parameter_error(exc: ProviderHTTPError) -> bool:
+    if exc.status != 400:
+        return False
+    text = str(exc).lower()
+    return any(
+        token in text
+        for token in (
+            "unknown",
+            "unsupported",
+            "invalid",
+            "not support",
+            "extra",
+            "parameter",
+            "temperature",
+            "response_format",
+        )
+    )
+
+
+def _post_with_fallback(
+    url: str,
+    attempts: list[dict[str, Any]],
+    api_key: str,
+    config: AppConfig,
+    store: SecretStore,
+    timeout: float | None,
+) -> dict[str, Any]:
+    last_error: ProviderError | None = None
+    for index, candidate in enumerate(attempts):
+        if index and candidate == attempts[index - 1]:
+            continue
+        try:
+            return _post_json(url, candidate, api_key, config, store, timeout=timeout)
+        except ProviderHTTPError as exc:
+            if not _retryable_parameter_error(exc):
+                raise
+            last_error = exc
+            log.info("提供商拒绝可选参数，自动降级重试：%s", exc)
+    raise last_error or ProviderProtocolError("模型请求失败")
+
+
+def _chat_result(
+    data: dict[str, Any],
+    *,
+    provider: Provider,
+    model: str,
+    elapsed_ms: int,
+) -> dict[str, Any]:
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        error = data.get("error")
+        if isinstance(error, dict):
+            raise ProviderProtocolError(str(error.get("message") or error))
+        raise ProviderProtocolError(
+            f"响应中没有 choices：{json.dumps(data, ensure_ascii=False)[:500]}"
+        )
+    first = choices[0] if isinstance(choices[0], dict) else {}
+    message = first.get("message") if isinstance(first.get("message"), dict) else {}
+    text = _message_text(message.get("content")).strip()
+    reasoning = _message_text(
+        message.get("reasoning_content") or message.get("reasoning")
+    ).strip()
+    if not text and not reasoning:
+        raise ProviderProtocolError("模型返回了空内容")
+    return {
+        "text": text,
+        "reasoning": reasoning,
+        "finish_reason": first.get("finish_reason"),
+        "usage": data.get("usage") if isinstance(data.get("usage"), dict) else {},
+        "model": data.get("model") or model,
+        "provider": provider.id,
+        "provider_name": provider.name,
+        "elapsed_ms": elapsed_ms,
+        "raw": data,
+    }
+
+
 def chat(
     *,
     provider_id: str,
@@ -373,16 +495,8 @@ def chat(
     model = (model or "").strip()
     if not model:
         raise ValueError("请填写模型名称")
-    api_key = (api_key or "").strip() or resolve_api_key(provider, store)
-    if provider.requires_key and not api_key:
-        envs = " / ".join(provider.env_names)
-        raise ValueError(
-            f"{provider.name} 尚未配置 API Key。请到「设置 → 模型与密钥」加密保存，"
-            f"或设置环境变量 {envs}。"
-        )
-    if not provider.requires_key and not api_key:
-        api_key = "ollama"
-    payload = build_payload(
+    key = _resolve_chat_key(provider, store, api_key)
+    attempts = _chat_attempts(
         provider,
         model=model,
         messages=messages,
@@ -391,74 +505,12 @@ def chat(
         reasoning_effort=reasoning_effort,
         response_format=response_format,
     )
-    url = _endpoint(provider, config=config)
     started = time.perf_counter()
-    attempts = [payload]
-    attempts.append(_strip_optional(payload))
-    attempts.append(
-        {
-            "model": model,
-            "messages": messages,
-            "stream": False,
-        }
+    data = _post_with_fallback(
+        _endpoint(provider, config=config), attempts, key, config, store, timeout
     )
-    last_error: ProviderError | None = None
-    data: dict[str, Any] = {}
-    for index, candidate in enumerate(attempts):
-        if index and candidate == attempts[index - 1]:
-            continue
-        try:
-            data = _post_json(url, candidate, api_key, config, store, timeout=timeout)
-            break
-        except ProviderHTTPError as exc:
-            last_error = exc
-            text = str(exc).lower()
-            retryable = exc.status == 400 and any(
-                token in text
-                for token in (
-                    "unknown",
-                    "unsupported",
-                    "invalid",
-                    "not support",
-                    "extra",
-                    "parameter",
-                    "temperature",
-                    "response_format",
-                )
-            )
-            if not retryable:
-                raise
-            log.info("提供商拒绝可选参数，自动降级重试：%s", exc)
-    else:
-        raise last_error or ProviderProtocolError("模型请求失败")
     elapsed_ms = int((time.perf_counter() - started) * 1000)
-
-    choices = data.get("choices")
-    if not isinstance(choices, list) or not choices:
-        error = data.get("error")
-        if isinstance(error, dict):
-            raise ProviderProtocolError(str(error.get("message") or error))
-        raise ProviderProtocolError(f"响应中没有 choices：{json.dumps(data, ensure_ascii=False)[:500]}")
-    message = choices[0].get("message") if isinstance(choices[0], dict) else {}
-    if not isinstance(message, dict):
-        message = {}
-    text = _message_text(message.get("content")).strip()
-    reasoning = _message_text(message.get("reasoning_content") or message.get("reasoning")).strip()
-    finish_reason = choices[0].get("finish_reason")
-    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-    if not text and not reasoning:
-        raise ProviderProtocolError("模型返回了空内容")
-    return {
-        "text": text,
-        "reasoning": reasoning,
-        "finish_reason": finish_reason,
-        "usage": usage,
-        "model": data.get("model") or model,
-        "provider": provider.id,
-        "provider_name": provider.name,
-        "elapsed_ms": elapsed_ms,
-        "raw": data,
-    }
+    return _chat_result(data, provider=provider, model=model, elapsed_ms=elapsed_ms)
 
 
 def test_connection(
@@ -544,6 +596,41 @@ def _get_error_message(raw: bytes, api_key: str) -> str:
     return message
 
 
+def _balance_endpoint(provider: Provider) -> str:
+    base = provider.base_url.rstrip("/")
+    if provider.id == "deepseek":
+        return base.removesuffix("/v1") + "/user/balance"
+    return base + "/users/me/balance"
+
+
+def _balance_unsupported(provider: Provider) -> dict[str, Any] | None:
+    if provider.id in {"deepseek", "kimi"}:
+        return None
+    return {
+        "supported": False,
+        "provider": provider.id,
+        "name": provider.name,
+        "message": f"{provider.name} 未开放余额查询接口，请到厂商控制台查看。",
+    }
+
+
+def _balance_fields(provider: Provider, data: dict[str, Any]) -> tuple[str, str, list[dict[str, str]]]:
+    if provider.id == "deepseek":
+        infos = data.get("balance_infos")
+        info = infos[0] if isinstance(infos, list) and infos and isinstance(infos[0], dict) else {}
+        details = [
+            {"label": "赠送", "value": str(info.get("granted_balance") or "0")},
+            {"label": "充值", "value": str(info.get("topped_up_balance") or "0")},
+        ]
+        return str(info.get("currency") or "CNY"), str(info.get("total_balance") or ""), details
+    info = data.get("data") if isinstance(data.get("data"), dict) else data
+    details = [
+        {"label": "现金", "value": str(info.get("cash_balance") or "0")},
+        {"label": "代金券", "value": str(info.get("voucher_balance") or "0")},
+    ]
+    return "CNY", str(info.get("available_balance") or info.get("balance") or ""), details
+
+
 def fetch_balance(
     *,
     provider_id: str,
@@ -554,28 +641,19 @@ def fetch_balance(
 ) -> dict[str, Any]:
     """查询厂商余额；仅实现公开了 Billing 接口的厂商，其余返回 supported=False。"""
     provider = get_provider(provider_id)
-    if provider.id not in {"deepseek", "kimi"}:
-        return {
-            "supported": False,
-            "provider": provider.id,
-            "name": provider.name,
-            "message": f"{provider.name} 未开放余额查询接口，请到厂商控制台查看。",
-        }
+    unsupported = _balance_unsupported(provider)
+    if unsupported is not None:
+        return unsupported
     key = (api_key or "").strip() or resolve_api_key(provider, store)
     if provider.requires_key and not key:
         raise ValueError(f"{provider.name} 尚未配置 API Key")
-    base = provider.base_url.rstrip("/")
-    if provider.id == "deepseek":
-        url = base.removesuffix("/v1") + "/user/balance"
-    else:
-        url = base + "/users/me/balance"
     request = urllib.request.Request(
-        url,
+        _balance_endpoint(provider),
         method="GET",
         headers={
             "Authorization": f"Bearer {key}",
             "Accept": "application/json",
-            "User-Agent": "FlowOrder/0.2 (+local)",
+            "User-Agent": "FlowOrder/0.6 (+local)",
         },
     )
     opener = build_opener(config.network, store)
@@ -596,26 +674,7 @@ def fetch_balance(
         raise ProviderProtocolError("余额接口返回的不是 JSON") from exc
     if not isinstance(data, dict):
         raise ProviderProtocolError("余额接口返回格式异常")
-
-    currency = "CNY"
-    total = ""
-    details: list[dict[str, str]] = []
-    if provider.id == "deepseek":
-        infos = data.get("balance_infos")
-        info = infos[0] if isinstance(infos, list) and infos and isinstance(infos[0], dict) else {}
-        currency = str(info.get("currency") or "CNY")
-        total = str(info.get("total_balance") or "")
-        details = [
-            {"label": "赠送", "value": str(info.get("granted_balance") or "0")},
-            {"label": "充值", "value": str(info.get("topped_up_balance") or "0")},
-        ]
-    else:
-        info = data.get("data") if isinstance(data.get("data"), dict) else data
-        total = str(info.get("available_balance") or info.get("balance") or "")
-        details = [
-            {"label": "现金", "value": str(info.get("cash_balance") or "0")},
-            {"label": "代金券", "value": str(info.get("voucher_balance") or "0")},
-        ]
+    currency, total, details = _balance_fields(provider, data)
     return {
         "supported": True,
         "provider": provider.id,
@@ -625,6 +684,23 @@ def fetch_balance(
         "details": details,
         "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
+
+
+def _models_fallback(
+    provider: Provider, started: float, note: str, status: int = 0
+) -> dict[str, Any]:
+    result = {
+        "ok": True,
+        "provider": provider.id,
+        "models": list(provider.models),
+        "count": len(provider.models),
+        "fallback": True,
+        "latency_ms": int((time.perf_counter() - started) * 1000),
+        "note": note,
+    }
+    if status:
+        result["status"] = status
+    return result
 
 
 def list_models(
@@ -668,15 +744,12 @@ def list_models(
         status = int(exc.code)
         message = _get_error_message(raw, key)
         if status in (404, 405):
-            return {
-                "ok": True,
-                "provider": provider.id,
-                "models": list(provider.models),
-                "count": len(provider.models),
-                "fallback": True,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "note": "该提供商未开放 /models 列表接口，已回退到内置模型建议；请按控制台实际模型名填写。",
-            }
+            return _models_fallback(
+                provider,
+                started,
+                "该提供商未开放 /models 列表接口，已回退到内置模型建议；请按控制台实际模型名填写。",
+                status=status,
+            )
         raise ProviderHTTPError(status, message or f"HTTP {status}") from exc
     except urllib.error.URLError as exc:
         raise ProviderNetworkError(describe_error(exc).replace(key, "***")) from exc
@@ -692,15 +765,9 @@ def list_models(
         ) from exc
     models = _extract_model_ids(data)
     if not models:
-        return {
-            "ok": True,
-            "provider": provider.id,
-            "models": list(provider.models),
-            "count": len(provider.models),
-            "fallback": True,
-            "latency_ms": elapsed_ms,
-            "note": "接口返回了空模型列表，已回退到内置模型建议。",
-        }
+        return _models_fallback(
+            provider, started, "接口返回了空模型列表，已回退到内置模型建议。"
+        )
     return {
         "ok": True,
         "provider": provider.id,
