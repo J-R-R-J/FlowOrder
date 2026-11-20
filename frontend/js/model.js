@@ -245,14 +245,28 @@ export function portList(manifest, direction, node = null) {
   }
   const key = direction === 'in' ? 'input_ports' : 'output_ports';
   const raw = manifest?.[key];
-  if (Array.isArray(raw) && raw.length) {
-    return raw.map((port, index) => ({
-      name: String(port?.name || `port${index + 1}`),
-      type: String(port?.type || 'any'),
-      label: String(port?.label || port?.name || `端口${index + 1}`),
-      multiple: port?.multiple !== false,
-    }));
+  const ports = Array.isArray(raw) && raw.length
+    ? raw.map((port, index) => ({
+        name: String(port?.name || `port${index + 1}`),
+        type: String(port?.type || 'any'),
+        label: String(port?.label || port?.name || `端口${index + 1}`),
+        multiple: port?.multiple !== false,
+      }))
+    : [];
+  if (direction === 'in' && node && Array.isArray(node.param_ports)) {
+    const existing = new Set(ports.map((port) => port.name));
+    for (const name of node.param_ports) {
+      const clean = String(name || '');
+      if (!clean || existing.has(`param:${clean}`)) continue;
+      ports.push({
+        name: `param:${clean}`,
+        type: 'any',
+        label: `参数 · ${clean}`,
+        multiple: true,
+      });
+    }
   }
+  if (ports.length) return ports;
   if (!manifest) {
     return [{ name: direction === 'in' ? 'input' : 'output', type: 'any', label: direction === 'in' ? '输入' : '输出', multiple: true }];
   }
@@ -547,6 +561,9 @@ export function normalizeTemplate(raw) {
     if (node.bypassed === true) normalized.bypassed = true;
     if (node.collapsed === true) normalized.collapsed = true;
     if (node.cache === true) normalized.cache = true;
+    if (Array.isArray(node.param_ports)) {
+      normalized.param_ports = node.param_ports.filter((item) => typeof item === 'string');
+    }
     normalizedNodes.push(normalized);
   });
   const normalizedEdges = [];

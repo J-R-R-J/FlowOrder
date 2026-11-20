@@ -124,6 +124,11 @@ def _normalize_nodes(
             node["collapsed"] = True
         if raw.get("cache") is True:
             node["cache"] = True
+        param_ports = raw.get("param_ports")
+        if isinstance(param_ports, list):
+            clean_ports = [str(item) for item in param_ports if isinstance(item, str) and item]
+            if clean_ports:
+                node["param_ports"] = clean_ports[:64]
         nodes.append(node)
     return nodes
 

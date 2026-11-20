@@ -502,6 +502,10 @@ class WorkflowExecutor:
         finished = threading.Event()
         try:
             params = _interpolate(node.get("params") or {}, ctx.variables)
+            for key, value in inputs.items():
+                text_key = str(key)
+                if text_key.startswith("param:") and len(text_key) > 6:
+                    params[text_key[6:]] = value
             cache_key_value: str | None = None
             if node.get("cache") and getattr(cls, "cacheable", False):
                 cache_key_value = cache_key(node["type"], params, inputs)

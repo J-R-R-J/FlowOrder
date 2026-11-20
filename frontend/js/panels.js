@@ -755,6 +755,19 @@ export class Panels {
       const labelText = el('span', '', spec.title || key);
       if (required.has(key)) labelText.appendChild(el('span', 'req', '*'));
       labelRow.appendChild(labelText);
+      const exposed = Array.isArray(node.param_ports) && node.param_ports.includes(key);
+      const portToggle = el('button', 'param-port-toggle', exposed ? '⇤' : '⇥');
+      portToggle.type = 'button';
+      portToggle.title = exposed ? '取消参数输入端口' : '把该参数转为输入端口';
+      portToggle.dataset.param = key;
+      portToggle.addEventListener('click', (event) => {
+        event.preventDefault();
+        const current = new Set(Array.isArray(node.param_ports) ? node.param_ports : []);
+        if (current.has(key)) current.delete(key);
+        else current.add(key);
+        this.store.updateNode(node.id, { param_ports: [...current] }, { history: true });
+      });
+      labelRow.appendChild(portToggle);
       field.appendChild(labelRow);
 
       const control = this.createControl(node, key, spec, required.has(key));
