@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import extract_json, parse_json, render_template, resolve_model
+from backend.prompt_safety import sanitize_external
 from backend.tools import ApprovalGate, ToolPolicy, ToolRuntime
 
 SYSTEM_RULES = """你是一个受沙箱约束的 Agent。你只能调用下面列出的工具，不能编造工具。
@@ -73,7 +74,8 @@ def _tool_feedback(outcome: dict[str, Any]) -> str:
     if not outcome.get("ok"):
         return f"工具调用失败：{outcome.get('error')}"
     text = json.dumps(outcome.get("result"), ensure_ascii=False, default=str)
-    return text[:8000] + "…（已截断）" if len(text) > 8000 else text
+    text = text[:8000] + "…（已截断）" if len(text) > 8000 else text
+    return sanitize_external(text)
 
 
 @register

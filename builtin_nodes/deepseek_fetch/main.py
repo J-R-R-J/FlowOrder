@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.deepseek import DeepSeekError, api_key, fetch_url
+from backend.deepseek import api_key, fetch_url
 from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import input_text, render_template
+from backend.prompt_safety import sanitize_external
 
 
 def _target_url(params: dict[str, Any], inputs: dict[str, Any]) -> str:
@@ -57,6 +58,7 @@ class DeepSeekFetchNode(BaseNode):
         content = str(data.get("content") or data.get("markdown") or "")
         if len(content) > 10 * 1024 * 1024:
             content = content[: 10 * 1024 * 1024]
+        content = sanitize_external(content)
         context.log("", f"DeepSeek Fetch {len(content)} 字符", "info")
         return {
             "title": str(data.get("title") or ""),
