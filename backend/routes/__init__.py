@@ -16,6 +16,7 @@ from . import providers as provider_routes
 from . import runs as run_routes
 from . import storage as storage_routes
 from . import templates as template_routes
+from . import tools as tool_routes
 
 
 def build_router(ctx: AppContext) -> APIRouter:
@@ -26,6 +27,7 @@ def build_router(ctx: AppContext) -> APIRouter:
     router.include_router(template_routes.build_router(ctx))
     router.include_router(run_routes.build_router(ctx))
     router.include_router(storage_routes.build_router(ctx))
+    router.include_router(tool_routes.build_router(ctx))
     router.include_router(provider_routes.build_router(ctx))
     router.include_router(file_routes.build_router(ctx))
     router.include_router(automation_routes.build_router(ctx))

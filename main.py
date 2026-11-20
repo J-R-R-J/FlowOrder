@@ -77,6 +77,7 @@ def _build_context(config, paths, version: str):
     from backend.registry import NodeRegistry
     from backend.secrets import SecretStore
     from backend.templates_store import TemplateStore
+    from backend.tools import ApprovalGate
     from backend.triggers import TriggerService
     from backend.ws.manager import ConnectionManager
 
@@ -142,6 +143,7 @@ def _build_context(config, paths, version: str):
         secrets=secrets,
         triggers=trigger_service,
         version=version,
+        approvals=ApprovalGate(),
     )
 
 

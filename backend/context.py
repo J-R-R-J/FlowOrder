@@ -33,6 +33,7 @@ class AppContext:
     started_at: str = field(default_factory=now_iso)
     watcher: Any = None
     active_port: int = 0
+    approvals: Any = None
 
     @property
     def frontend_dir(self) -> Path:
