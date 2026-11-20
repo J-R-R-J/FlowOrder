@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import AppConfig, AppPaths
+from .safe_path import write_bytes
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff（）()\[\] ]+")
 DOWNLOAD_ROOTS = ("uploads", "outputs")
@@ -64,7 +65,7 @@ def save_upload(
     if target.exists():
         stem, suffix = target.stem, target.suffix
         target = paths.root / "uploads" / f"{stem}-{time.strftime('%H%M%S')}{suffix}"
-    target.write_bytes(raw)
+    write_bytes(target, raw, root=paths.root)
     return {
         "name": name,
         "path": f"uploads/{target.name}",

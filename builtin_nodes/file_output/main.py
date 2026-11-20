@@ -9,6 +9,7 @@ from backend.audit import audit_context
 from backend.files import FileError, resolve_output
 from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import render_template
+from backend.safe_path import write_bytes
 
 
 def _json_data(inputs: dict[str, Any], raw: str, encoding: str) -> bytes:
@@ -86,8 +87,9 @@ class FileOutputNode(BaseNode):
         encoding = str(self.params.get("encoding") or "utf-8")
         data = _content_data(mode, inputs, str(self.params.get("content") or ""), encoding)
         append = bool(self.params.get("append", False))
-        with target.open("ab" if append else "wb") as handle:
-            handle.write(data)
+        raw_path = str(self.params.get("path") or "")
+        root = None if Path(raw_path).expanduser().is_absolute() else paths.root
+        write_bytes(target, data, root=root, append=append)
         relative, meta = _meta(target, paths.root, mode, append)
         audit_context(
             context,

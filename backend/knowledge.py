@@ -15,6 +15,7 @@ from typing import Any, Iterable
 
 from .config import AppPaths
 from .files import resolve_under
+from .safe_path import SafePathError, read_bytes
 
 _SAFE_COLLECTION = re.compile(r"[^A-Za-z0-9_\-\u4e00-\u9fff]+")
 _MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -45,10 +46,10 @@ def _collection_dir(paths: AppPaths, collection: str, *, create: bool = False) -
 
 def _read_document(path: Path) -> dict[str, Any] | None:
     try:
-        if path.stat().st_size > _MAX_FILE_BYTES:
-            return None
+        raw = read_bytes(path, max_bytes=_MAX_FILE_BYTES)
+        text = raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         if path.suffix.lower() == ".json":
-            data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+            data = json.loads(text)
             if isinstance(data, dict):
                 content = str(data.get("content") or data.get("text") or "").strip()
                 if not content:
@@ -61,7 +62,7 @@ def _read_document(path: Path) -> dict[str, Any] | None:
             if isinstance(data, str):
                 return {"title": path.stem, "content": data, "metadata": {}}
             return None
-        text = path.read_text(encoding="utf-8-sig", errors="replace").strip()
+        text = text.strip()
         if not text:
             return None
         title = path.stem
@@ -69,7 +70,7 @@ def _read_document(path: Path) -> dict[str, Any] | None:
         if first.startswith("#"):
             title = first.lstrip("#").strip() or title
         return {"title": title, "content": text, "metadata": {}}
-    except (OSError, ValueError):
+    except (OSError, ValueError, SafePathError):
         return None
 
 

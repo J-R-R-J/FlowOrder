@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.files import resolve_input
 from backend.node_base import BaseNode, PortSpec, register
+from backend.safe_path import read_bytes
 
 
 TEXT_SUFFIXES = {
@@ -47,10 +48,8 @@ class FileUploadNode(BaseNode):
             raise RuntimeError("文件节点缺少运行服务（paths）")
         path = resolve_input(paths, str(self.params.get("path") or ""))
         max_bytes = int(float(self.params.get("max_mb") or 10) * 1024 * 1024)
-        size = path.stat().st_size
-        if size > max_bytes:
-            raise ValueError(f"文件 {size} 字节，超过上限 {max_bytes} 字节")
-        raw = path.read_bytes()
+        raw = read_bytes(path, max_bytes=max_bytes)
+        size = len(raw)
         mode = str(self.params.get("mode") or "auto")
         suffix = path.suffix.lower()
         mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
