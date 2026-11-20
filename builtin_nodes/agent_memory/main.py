@@ -34,6 +34,65 @@ def _session_path(root: Path, session: str) -> Path:
     return folder / f"{name}.json"
 
 
+def _load_messages(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    try:
+        raw = read_json(path)
+        if isinstance(raw, dict):
+            raw = raw.get("messages")
+        if not isinstance(raw, list):
+            return []
+        return [
+            {"role": str(item.get("role") or "user"), "content": str(item.get("content") or "")}
+            for item in raw
+            if isinstance(item, dict)
+        ]
+    except (OSError, ValueError):
+        return []
+
+
+def _render_or_input(template: str, inputs: dict[str, Any]) -> str:
+    content = render_template(template, inputs).strip()
+    if not content or ("{{" in template and content == template.strip()):
+        return _input_text(inputs)
+    return content
+
+
+def _replace_messages(params: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, Any]]:
+    content = render_template(str(params.get("content") or ""), inputs)
+    if not content:
+        return []
+    return [{"role": str(params.get("role") or "user"), "content": content}]
+
+
+def _append_messages(
+    messages: list[dict[str, Any]], params: dict[str, Any], inputs: dict[str, Any]
+) -> list[dict[str, Any]]:
+    content = _render_or_input(str(params.get("content") or ""), inputs)
+    if content:
+        messages.append({"role": str(params.get("role") or "user"), "content": content})
+    return messages
+
+
+def _exchange_messages(
+    messages: list[dict[str, Any]], params: dict[str, Any], inputs: dict[str, Any]
+) -> list[dict[str, Any]]:
+    user_template = str(params.get("user_content") or "{{question}}")
+    user = render_template(user_template, inputs).strip()
+    if user == user_template.strip() and "{{" in user_template:
+        question = inputs.get("question")
+        user = question if isinstance(question, str) else _input_text({"input": question})
+    assistant = _render_or_input(
+        str(params.get("assistant_content") or "{{input.text}}"), inputs
+    )
+    if user:
+        messages.append({"role": "user", "content": user})
+    if assistant:
+        messages.append({"role": "assistant", "content": assistant})
+    return messages
+
+
 @register
 class AgentMemoryNode(BaseNode):
     type_name = "agent_memory"
@@ -73,47 +132,15 @@ class AgentMemoryNode(BaseNode):
         mode = str(self.params.get("mode") or "read")
         limit = max(1, int(self.params.get("max_messages") or 30))
         with _LOCK:
-            messages: list[dict[str, Any]] = []
-            if path.exists():
-                try:
-                    raw = read_json(path)
-                    if isinstance(raw, dict):
-                        raw = raw.get("messages")
-                    if isinstance(raw, list):
-                        messages = [
-                            {"role": str(item.get("role") or "user"), "content": str(item.get("content") or "")}
-                            for item in raw
-                            if isinstance(item, dict)
-                        ]
-                except (OSError, ValueError):
-                    messages = []
+            messages = _load_messages(path)
             if mode == "clear":
                 messages = []
             elif mode == "replace":
-                content = render_template(str(self.params.get("content") or ""), inputs)
-                messages = [{"role": str(self.params.get("role") or "user"), "content": content}] if content else []
+                messages = _replace_messages(self.params, inputs)
             elif mode == "append":
-                content = render_template(str(self.params.get("content") or ""), inputs).strip()
-                if not content or ("{{" in str(self.params.get("content") or "") and content == str(self.params.get("content") or "").strip()):
-                    content = _input_text(inputs)
-                if content:
-                    messages.append({"role": str(self.params.get("role") or "user"), "content": content})
+                messages = _append_messages(messages, self.params, inputs)
             elif mode == "append_exchange":
-                user_template = str(self.params.get("user_content") or "{{question}}")
-                user = render_template(user_template, inputs).strip()
-                if user == user_template.strip() and "{{" in user_template:
-                    question = inputs.get("question")
-                    user = question if isinstance(question, str) else _input_text({"input": question})
-                assistant_template = str(
-                    self.params.get("assistant_content") or "{{input.text}}"
-                )
-                assistant = render_template(assistant_template, inputs).strip()
-                if assistant == assistant_template.strip() and "{{" in assistant_template:
-                    assistant = _input_text(inputs)
-                if user:
-                    messages.append({"role": "user", "content": user})
-                if assistant:
-                    messages.append({"role": "assistant", "content": assistant})
+                messages = _exchange_messages(messages, self.params, inputs)
             messages = messages[-limit:]
             if mode in {"append", "append_exchange", "replace", "clear"}:
                 atomic_write_json(path, {"session": path.stem, "messages": messages})

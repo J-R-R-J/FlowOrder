@@ -253,7 +253,7 @@ def _terminate_direct(pid: int, tree: bool) -> bool:
     return ok
 
 
-def _taskkill(pid: int, *, force: bool, tree: bool = True) -> tuple[bool, str]:
+def _run_taskkill(pid: int, force: bool, tree: bool):
     command = ["taskkill", "/PID", str(pid)]
     if tree:
         command.append("/T")
@@ -262,21 +262,27 @@ def _taskkill(pid: int, *, force: bool, tree: bool = True) -> tuple[bool, str]:
     try:
         result = subprocess.run(command, capture_output=True, check=False)
     except OSError as exc:
-        result = None
-        text = str(exc)
-    else:
-        text = (_decode(result.stdout) + _decode(result.stderr)).strip()
-    if result is not None and result.returncode == 0:
-        return True, text
-    # 受限令牌/AppContainer 下 taskkill 可能拿不到目标进程；直接内核 API 兜底。
-    if force and _terminate_direct(pid, tree):
-        return True, text or "direct"
+        return None, str(exc)
+    return result, (_decode(result.stdout) + _decode(result.stderr)).strip()
+
+
+def _classify_taskkill_failure(text: str) -> tuple[bool, str]:
     lowered = text.lower()
     if "access is denied" in lowered or "拒绝访问" in text or "access denied" in lowered:
         return False, "ACCESS_DENIED"
     if "not found" in lowered or "没有找到" in text or "找不到" in text:
         return True, text
     return False, text or "taskkill 执行失败"
+
+
+def _taskkill(pid: int, *, force: bool, tree: bool = True) -> tuple[bool, str]:
+    result, text = _run_taskkill(pid, force, tree)
+    if result is not None and result.returncode == 0:
+        return True, text
+    # 受限令牌/AppContainer 下 taskkill 可能拿不到目标进程；直接内核 API 兜底。
+    if force and _terminate_direct(pid, tree):
+        return True, text or "direct"
+    return _classify_taskkill_failure(text)
 
 
 @register
@@ -311,66 +317,20 @@ class StopProcessNode(BaseNode):
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
         mode = "force" if str(self.params.get("mode") or "graceful") == "force" else "graceful"
         timeout = max(1.0, float(self.params.get("timeout") or 5))
-        target = self._resolve_target(inputs)
-        if target is None:
-            raise ValueError("请填写进程 PID、进程名或绝对路径")
-
-        pids: list[int]
-        label = target
-        if isinstance(target, int):
-            if target <= 4:
-                raise RuntimeError("ACCESS_DENIED：不能结束系统内核进程")
-            pids = [target]
-            label = _image_name(target) or str(target)
-            if _is_protected(label):
-                raise RuntimeError(f"ACCESS_DENIED：{label} 是系统关键进程，已拒绝结束")
-        else:
-            name = Path(str(target)).name
-            if _is_protected(name):
-                raise RuntimeError(f"ACCESS_DENIED：{name} 是系统关键进程，已拒绝结束")
-            pids = [pid for pid in _list_pids(str(target)) if pid != os.getpid()]
-            label = name
-        if not pids:
-            raise ValueError(f"未找到进程：{label}")
+        tree = bool(self.params.get("tree", True))
+        pids, label = self._resolve_pids(inputs)
 
         stopped: list[int] = []
         remaining: list[int] = []
         errors: list[str] = []
         for pid in pids:
-            if pid == os.getpid():
-                remaining.append(pid)
-                errors.append("拒绝结束 FlowOrder 自身")
-                continue
-            if _is_protected(_image_name(pid) or label):
-                remaining.append(pid)
-                errors.append(f"{pid} 是系统关键进程")
-                continue
-            if not _pid_alive(pid):
+            ok, error = self._stop_one(pid, label, mode, timeout, tree)
+            if ok:
                 stopped.append(pid)
-                continue
-            if mode == "force":
-                ok, message = _taskkill(pid, force=True, tree=bool(self.params.get("tree", True)))
-                if message == "ACCESS_DENIED":
-                    errors.append(f"{pid}：ACCESS_DENIED")
-                    remaining.append(pid)
-                    continue
-                if not ok:
-                    errors.append(f"{pid}：{message}")
-                    remaining.append(pid)
-                    continue
             else:
-                _post_close(pid)
-                deadline = time.monotonic() + timeout
-                while time.monotonic() < deadline and _pid_alive(pid):
-                    time.sleep(0.1)
-                if _pid_alive(pid):
-                    remaining.append(pid)
-                    errors.append(f"{pid}：没有响应 WM_CLOSE，可改用强制结束")
-                    continue
-            if _pid_alive(pid):
                 remaining.append(pid)
-            else:
-                stopped.append(pid)
+                if error:
+                    errors.append(error)
 
         if errors:
             context.log("", "；".join(errors), "warning")
@@ -385,6 +345,47 @@ class StopProcessNode(BaseNode):
                 raise RuntimeError("ACCESS_DENIED：权限不足，目标可能以管理员身份运行")
             raise RuntimeError("；".join(errors) or "进程未能结束")
         return {"stopped": stopped, "remaining": remaining, "ok": not remaining}
+
+    def _resolve_pids(self, inputs: dict[str, Any]) -> tuple[list[int], str]:
+        target = self._resolve_target(inputs)
+        if target is None:
+            raise ValueError("请填写进程 PID、进程名或绝对路径")
+        if isinstance(target, int):
+            if target <= 4:
+                raise RuntimeError("ACCESS_DENIED：不能结束系统内核进程")
+            label = _image_name(target) or str(target)
+            if _is_protected(label):
+                raise RuntimeError(f"ACCESS_DENIED：{label} 是系统关键进程，已拒绝结束")
+            return [target], label
+        name = Path(str(target)).name
+        if _is_protected(name):
+            raise RuntimeError(f"ACCESS_DENIED：{name} 是系统关键进程，已拒绝结束")
+        pids = [pid for pid in _list_pids(str(target)) if pid != os.getpid()]
+        if not pids:
+            raise ValueError(f"未找到进程：{name}")
+        return pids, name
+
+    def _stop_one(
+        self, pid: int, label: str, mode: str, timeout: float, tree: bool
+    ) -> tuple[bool, str]:
+        if pid == os.getpid():
+            return False, "拒绝结束 FlowOrder 自身"
+        if _is_protected(_image_name(pid) or label):
+            return False, f"{pid} 是系统关键进程"
+        if not _pid_alive(pid):
+            return True, ""
+        if mode == "force":
+            ok, message = _taskkill(pid, force=True, tree=tree)
+            if ok:
+                return True, ""
+            return False, f"{pid}：{message}"
+        _post_close(pid)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and _pid_alive(pid):
+            time.sleep(0.1)
+        if _pid_alive(pid):
+            return False, f"{pid}：没有响应 WM_CLOSE，可改用强制结束"
+        return True, ""
 
     def _resolve_target(self, inputs: dict[str, Any]) -> int | str | None:
         raw = inputs.get("input")
