@@ -233,6 +233,7 @@ export function portList(manifest, direction, node = null) {
 }
 
 export function nodeHeight(manifest, node) {
+  if (node?.collapsed) return 96;
   if (manifest?.card && typeof manifest.card === 'object') {
     const height = Number(manifest.card.height);
     return Math.max(140, Math.min(1200, Number.isFinite(height) && height > 0 ? height : 220));
@@ -517,6 +518,7 @@ export function normalizeTemplate(raw) {
     if (node.label) normalized.label = String(node.label);
     if (node.muted === true) normalized.muted = true;
     if (node.bypassed === true) normalized.bypassed = true;
+    if (node.collapsed === true) normalized.collapsed = true;
     normalizedNodes.push(normalized);
   });
   const normalizedEdges = [];

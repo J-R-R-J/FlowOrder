@@ -120,6 +120,7 @@ export class Canvas {
     if (manifest.missing) element.classList.add('missing');
     if (node.muted) element.classList.add('muted');
     if (node.bypassed) element.classList.add('bypassed');
+    if (node.collapsed) element.classList.add('collapsed');
     element.dataset.id = node.id;
     element.dataset.nodeType = node.type;
     element.style.left = `${node.x}px`;
@@ -139,6 +140,19 @@ export class Canvas {
     head.append(icon, copy, dot);
     const flag = node.muted ? 'MUTE' : node.bypassed ? 'BYPASS' : '';
     if (flag) head.append(makeElement('span', `node-flag ${flag.toLowerCase()}`, flag));
+    const collapse = makeElement('button', 'node-collapse', node.collapsed ? '▸' : '▾');
+    collapse.type = 'button';
+    collapse.title = node.collapsed ? '展开节点' : '折叠节点';
+    collapse.setAttribute('aria-label', collapse.title);
+    collapse.addEventListener('pointerdown', (event) => event.stopPropagation());
+    collapse.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = this.store.nodeById(node.id);
+      if (!current) return;
+      this.store.updateNode(current.id, { collapsed: !current.collapsed }, { history: true });
+    });
+    head.append(collapse);
     element.appendChild(head);
 
     if (hasCustomCard(manifest)) {

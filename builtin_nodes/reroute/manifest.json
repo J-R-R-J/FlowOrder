@@ -1,0 +1,14 @@
+{
+  "id": "reroute",
+  "name": "转接点",
+  "description": "把上游数据原样转到下游，用于整理长连线；不修改数据。",
+  "category": "基础",
+  "icon": "•",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "RerouteNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [{"name": "output", "type": "any", "label": "输出"}],
+  "params_schema": {"type": "object", "properties": {}},
+  "requires": {"python": ">=3.10"}
+}
