@@ -112,6 +112,7 @@ class AgentToolsNode(BaseNode):
                 "default": "[]",
             },
             "max_steps": {"type": "integer", "title": "最大步数", "default": 6},
+            "approval_id": {"type": "string", "title": "已批准的命令审批 ID（可选）", "default": ""},
             "max_total_tokens": {"type": "integer", "title": "Token 预算", "default": 20000},
             "temperature": {"type": "number", "title": "温度", "default": 0.2},
             "max_tokens": {"type": "integer", "title": "单次最大 Token", "default": 1024},
@@ -186,6 +187,9 @@ class AgentToolsNode(BaseNode):
             arguments = parsed.get("arguments")
             if not isinstance(arguments, dict):
                 arguments = {}
+            approved = str(self.params.get("approval_id") or "").strip()
+            if tool_name == "run_command" and approved and not arguments.get("approval_id"):
+                arguments = {**arguments, "approval_id": approved}
             if tool_name == "run_command" and not arguments.get("approval_id"):
                 request = gate.request(
                     "run_command",
