@@ -523,6 +523,11 @@ export class Canvas {
     if (!group) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.ctrlKey || event.metaKey) {
+      this.store.deleteEdge(group.dataset.id);
+      this.notify('已删除连线', 'info');
+      return;
+    }
     this.store.selectEdge(group.dataset.id);
   }
 
