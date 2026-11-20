@@ -1,0 +1,26 @@
+{
+  "id": "deepseek_fetch",
+  "name": "DeepSeek 网页抓取",
+  "description": "调用 DeepSeek Fetch 接口把网页转成 Markdown；URL 先过 SSRF 校验。",
+  "category": "网络",
+  "icon": "⇣",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "DeepSeekFetchNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入 / URL"}],
+  "output_ports": [
+    {"name": "title", "type": "string", "label": "标题"},
+    {"name": "content", "type": "string", "label": "Markdown 正文"},
+    {"name": "status", "type": "boolean", "label": "成功"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "url": {"type": "string", "title": "URL（可留空用输入）", "default": ""},
+      "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
+      "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 60}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}

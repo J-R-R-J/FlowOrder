@@ -1,0 +1,27 @@
+{
+  "id": "deepseek_ocr",
+  "name": "DeepSeek OCR",
+  "description": "上传 PDF/图片/Office 文件做文字或版式识别；文件走句柄级校验与 100MiB 上限。",
+  "category": "AI 模型",
+  "icon": "⌕",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "DeepSeekOcrNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "文件路径"}],
+  "output_ports": [
+    {"name": "pages", "type": "array", "label": "分页结果"},
+    {"name": "page_count", "type": "integer", "label": "页数"},
+    {"name": "raw_result", "type": "dict", "label": "原始响应"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "file_path": {"type": "string", "title": "文件路径", "default": ""},
+      "purpose": {"type": "string", "title": "识别模式", "enum": ["text_recognition", "rich_layout_recognition"], "default": "text_recognition"},
+      "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
+      "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 180}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}

@@ -1,0 +1,26 @@
+{
+  "id": "deepseek_asr",
+  "name": "DeepSeek 语音识别",
+  "description": "上传音频文件转文字；文件走句柄级校验与 100MiB 上限。",
+  "category": "AI 模型",
+  "icon": "♪",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "DeepSeekAsrNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "文件路径"}],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "转录文本"},
+    {"name": "status", "type": "boolean", "label": "成功"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "file_path": {"type": "string", "title": "音频文件路径", "default": ""},
+      "language": {"type": "string", "title": "语言（可留空自动检测）", "default": ""},
+      "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
+      "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 120}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}

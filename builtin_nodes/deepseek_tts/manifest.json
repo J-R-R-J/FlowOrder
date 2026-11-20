@@ -1,0 +1,28 @@
+{
+  "id": "deepseek_tts",
+  "name": "DeepSeek 语音合成",
+  "description": "把文本合成音频并写入 outputs/；单次文本 10000 字符、音频 50MB 上限。",
+  "category": "AI 模型",
+  "icon": "♫",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "DeepSeekTtsNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "文本"}],
+  "output_ports": [
+    {"name": "audio_file", "type": "string", "label": "音频路径"},
+    {"name": "relative_path", "type": "string", "label": "相对路径"},
+    {"name": "status", "type": "boolean", "label": "成功"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "text": {"type": "string", "title": "文本（可留空用输入）", "format": "textarea", "default": ""},
+      "voice": {"type": "string", "title": "音色", "default": "stella"},
+      "format": {"type": "string", "title": "格式", "enum": ["mp3", "wav", "opus"], "default": "mp3"},
+      "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
+      "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 120}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}

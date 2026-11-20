@@ -1,0 +1,31 @@
+{
+  "id": "deepseek_model",
+  "name": "DeepSeek 对话",
+  "description": "调用 DeepSeek chat / reasoner，支持模型、温度、最大 Token 与总 Token 预算。",
+  "category": "AI 模型",
+  "icon": "✦",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "DeepSeekModelNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "content", "type": "string", "label": "回复"},
+    {"name": "reasoning", "type": "string", "label": "思考内容"},
+    {"name": "usage", "type": "dict", "label": "用量"},
+    {"name": "model", "type": "string", "label": "模型"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "model": {"type": "string", "title": "模型", "default": "deepseek-chat"},
+      "prompt": {"type": "string", "title": "提示词", "format": "textarea", "default": "{{input}}"},
+      "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
+      "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
+      "temperature": {"type": "number", "title": "温度", "default": 0.7},
+      "max_tokens": {"type": "integer", "title": "最大 Token", "default": 2048},
+      "max_total_tokens": {"type": "integer", "title": "总 Token 预算", "default": 50000},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 60}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}

@@ -299,6 +299,32 @@ class TriggerService:
             await asyncio.sleep(max(2, int(self.config.automation.poll_seconds)))
 
     # ---- 扫描与执行 -----------------------------------------------
+    def _trigger_enabled(self, trigger: dict[str, Any]) -> bool:
+        if trigger["type"] == "schedule_trigger":
+            return bool(self.config.automation.schedule_enabled)
+        if trigger["type"] in {"process_trigger", "window_trigger"}:
+            return bool(self.config.automation.process_enabled)
+        return True
+
+    def _definition_item(
+        self, template: dict[str, Any], trigger: dict[str, Any]
+    ) -> dict[str, Any]:
+        key = self._key(str(template["id"]), trigger["node_id"])
+        record = self._record(key)
+        next_time = (
+            next_schedule_time(trigger["params"])
+            if trigger["type"] == "schedule_trigger"
+            else None
+        )
+        return {
+            **trigger,
+            "template_id": template["id"],
+            "template_name": template.get("name"),
+            "key": key,
+            "last_fired": record.get("last_fired"),
+            "next_at": next_time.isoformat(timespec="seconds") if next_time else None,
+        }
+
     def definitions(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for template in self.templates.list():
@@ -311,25 +337,8 @@ class TriggerService:
             if not full:
                 continue
             for trigger in parse_trigger_nodes(full):
-                if trigger["type"] == "schedule_trigger" and not self.config.automation.schedule_enabled:
-                    continue
-                if trigger["type"] in {"process_trigger", "window_trigger"} and not self.config.automation.process_enabled:
-                    continue
-                key = self._key(str(template["id"]), trigger["node_id"])
-                record = self._record(key)
-                next_time = None
-                if trigger["type"] == "schedule_trigger":
-                    next_time = next_schedule_time(trigger["params"])
-                items.append(
-                    {
-                        **trigger,
-                        "template_id": template["id"],
-                        "template_name": template.get("name"),
-                        "key": key,
-                        "last_fired": record.get("last_fired"),
-                        "next_at": next_time.isoformat(timespec="seconds") if next_time else None,
-                    }
-                )
+                if self._trigger_enabled(trigger):
+                    items.append(self._definition_item(template, trigger))
         self._definitions = items
         return items
 
