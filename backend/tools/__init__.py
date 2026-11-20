@@ -12,14 +12,19 @@ from .approval import ApprovalGate, ApprovalRequest
 from .command import run_command
 from .files import glob_files, grep_files, read_file
 from .policy import ToolDenied, ToolPolicy
+from .runtime import ToolRuntime
+from .write import edit_file, write_file
 
 __all__ = [
     "ApprovalGate",
     "ApprovalRequest",
     "ToolDenied",
     "ToolPolicy",
+    "ToolRuntime",
+    "edit_file",
     "glob_files",
     "grep_files",
     "read_file",
     "run_command",
+    "write_file",
 ]
