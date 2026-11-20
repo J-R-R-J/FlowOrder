@@ -14,6 +14,42 @@ from backend.safe_http import request as safe_request
 MAX_BODY_BYTES = 10 * 1024 * 1024
 
 
+def _parse_target(params: dict[str, Any]) -> tuple[str, urllib.parse.ParseResult]:
+    url = str(params.get("url") or "").strip()
+    if not url:
+        raise ValueError("请填写请求地址")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("仅支持 http/https 地址")
+    return url, parsed
+
+
+def _parse_headers(raw: Any) -> dict[str, str]:
+    try:
+        headers = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError as exc:
+        raise ValueError(f"请求头不是合法 JSON：{exc}") from exc
+    if not isinstance(headers, dict):
+        raise ValueError("请求头必须是 JSON 对象")
+    return {str(key): str(value) for key, value in headers.items()}
+
+
+def _prepare_body(body: Any, headers: dict[str, str]) -> bytes | None:
+    if isinstance(body, (dict, list)):
+        headers.setdefault("Content-Type", "application/json; charset=utf-8")
+        return json.dumps(body, ensure_ascii=False).encode("utf-8")
+    return str(body).encode("utf-8") if body else None
+
+
+def _parsed_json(text: str, content_type: str) -> Any:
+    if "json" not in content_type.lower() and text[:1] not in "[{":
+        return None
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
 @register
 class HttpRequestNode(BaseNode):
     type_name = "http_request"
@@ -76,30 +112,10 @@ class HttpRequestNode(BaseNode):
         return self._perform(inputs, context)
 
     def _perform(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        url = str(self.params.get("url") or "").strip()
-        if not url:
-            raise ValueError("请填写请求地址")
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in {"http", "https"}:
-            raise ValueError("仅支持 http/https 地址")
-
+        url, parsed = _parse_target(self.params)
         method = str(self.params.get("method") or "GET").upper()
-        raw_headers = self.params.get("headers") or "{}"
-        try:
-            headers = json.loads(raw_headers) if isinstance(raw_headers, str) else raw_headers
-        except ValueError as exc:
-            raise ValueError(f"请求头不是合法 JSON：{exc}") from exc
-        if not isinstance(headers, dict):
-            raise ValueError("请求头必须是 JSON 对象")
-        headers = {str(key): str(value) for key, value in headers.items()}
-
-        body = self.params.get("body") or ""
-        if isinstance(body, (dict, list)):
-            body_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
-            headers.setdefault("Content-Type", "application/json; charset=utf-8")
-        else:
-            body_bytes = str(body).encode("utf-8") if body else None
-
+        headers = _parse_headers(self.params.get("headers") or "{}")
+        body_bytes = _prepare_body(self.params.get("body") or "", headers)
         try:
             timeout = float(self.params.get("timeout", 20))
         except (TypeError, ValueError):
@@ -131,13 +147,7 @@ class HttpRequestNode(BaseNode):
         response_headers = response.headers
         truncated = response.truncated
         text = response.text()
-        content_type = response_headers.get("Content-Type", "")
-        parsed_json: Any = None
-        if "json" in content_type.lower() or text[:1] in "[{":
-            try:
-                parsed_json = json.loads(text) if text else None
-            except ValueError:
-                parsed_json = None
+        parsed_json = _parsed_json(text, response_headers.get("Content-Type", ""))
 
         context.log(
             "",
