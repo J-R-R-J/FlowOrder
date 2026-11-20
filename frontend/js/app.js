@@ -384,7 +384,12 @@ function bindCanvasDrop() {
     wrap.classList.remove('dragging-file');
     const file = event.dataTransfer?.files?.[0];
     if (file) {
-      await importFile(file);
+      const point = canvas.clientToWorld(event.clientX, event.clientY);
+      if (file.name.toLowerCase().endsWith('.json')) {
+        await importFile(file);
+      } else {
+        await importImage(file, point);
+      }
       return;
     }
     const type =
@@ -572,6 +577,35 @@ async function importFile(file) {
     notify(`已导入：${template.name}`, 'success');
   } catch (error) {
     notify(`导入失败：${error.message}`, 'error');
+  }
+}
+
+async function importImage(file, point) {
+  if (!file.type.startsWith('image/')) {
+    notify('只支持拖入 JSON 模板或图片文件', 'warning');
+    return;
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    notify('图片超过 25MB 上限', 'error');
+    return;
+  }
+  try {
+    const buffer = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < buffer.length; i += chunk) {
+      binary += String.fromCharCode(...buffer.subarray(i, i + chunk));
+    }
+    const response = await api.uploadFile(file.name, btoa(binary));
+    const uploaded = response.file;
+    const node = store.addNode('file_upload', point.x - 118, point.y - 50);
+    if (node) {
+      store.setNodeParams(node.id, { ...(node.params || {}), path: uploaded.path });
+      store.updateNode(node.id, { label: file.name }, { history: true });
+    }
+    notify(`已导入图片：${file.name}`, 'success');
+  } catch (error) {
+    notify(`图片导入失败：${error.message}`, 'error');
   }
 }
 
