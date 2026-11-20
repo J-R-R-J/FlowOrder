@@ -109,11 +109,13 @@ def _build_context(config, paths, version: str):
     manager = ConnectionManager()
     runs = RunStore(config.executor.max_runs, config.executor.log_limit)
     templates = TemplateStore(builtin_templates_dir(), paths.templates_dir)
+    approvals = ApprovalGate()
     services = {
         "config": config,
         "secrets": secrets,
         "paths": paths,
         "templates": templates,
+        "approvals": approvals,
     }
     service = RunService(
         registry=registry,
@@ -143,7 +145,7 @@ def _build_context(config, paths, version: str):
         secrets=secrets,
         triggers=trigger_service,
         version=version,
-        approvals=ApprovalGate(),
+        approvals=approvals,
     )
 
 

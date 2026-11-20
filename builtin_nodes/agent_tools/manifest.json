@@ -1,0 +1,36 @@
+{
+  "id": "agent_tools",
+  "name": "Agent 工具",
+  "description": "在受控工作区内循环调用只读/写入/命令工具，直到模型给出最终答案；命令需人工审批。",
+  "category": "AI 模型",
+  "icon": "⌘",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "AgentToolsNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "输入"}],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "最终答案"},
+    {"name": "status", "type": "string", "label": "状态"},
+    {"name": "steps", "type": "integer", "label": "步数"},
+    {"name": "transcript", "type": "array", "label": "工具轨迹"},
+    {"name": "usage", "type": "dict", "label": "用量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "provider": {"type": "string", "title": "提供商", "default": ""},
+      "model": {"type": "string", "title": "模型", "default": ""},
+      "system_prompt": {"type": "string", "title": "系统提示词", "format": "textarea", "default": ""},
+      "prompt": {"type": "string", "title": "任务", "format": "textarea", "default": "{{input}}"},
+      "tools": {"type": "string", "title": "允许的工具（JSON 数组）", "format": "textarea", "default": "[\"read_file\",\"glob\",\"grep\"]"},
+      "workspace": {"type": "string", "title": "工作区（相对数据目录）", "default": "agent_workspace"},
+      "commands": {"type": "string", "title": "允许的命令绝对路径（JSON 数组）", "format": "textarea", "default": "[]"},
+      "max_steps": {"type": "integer", "title": "最大步数", "default": 6},
+      "max_total_tokens": {"type": "integer", "title": "Token 预算", "default": 20000},
+      "temperature": {"type": "number", "title": "温度", "default": 0.2},
+      "max_tokens": {"type": "integer", "title": "单次最大 Token", "default": 1024},
+      "timeout": {"type": "number", "title": "单次超时（秒）", "default": 60}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}
