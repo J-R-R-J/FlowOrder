@@ -15,6 +15,7 @@ node_modules/
 .mypy_cache/
 .coverage
 coverage/
+coverage.lcov
 lcov.info
 .metrics/
 .quality/
