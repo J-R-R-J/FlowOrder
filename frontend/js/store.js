@@ -8,6 +8,7 @@ import {
   funnelEntriesJson,
   normalizeTemplate,
   portList,
+  portTypeCompatible,
   uid,
   wouldCreateCycle,
 } from './model.js';
@@ -353,6 +354,17 @@ export class Store {
     const targetNode = this.nodeById(target);
     const targetPorts = portList(this.manifestFor(targetNode.type), 'in', targetNode);
     const portSpec = targetPorts.find((port) => port.name === targetPort);
+    if (portSpec && sourcePort) {
+      const sourceNode = this.nodeById(source);
+      const sourcePorts = portList(this.manifestFor(sourceNode.type), 'out', sourceNode);
+      const sourceSpec = sourcePorts.find((port) => port.name === sourcePort);
+      if (sourceSpec && !portTypeCompatible(sourceSpec.type, portSpec.type)) {
+        return {
+          ok: false,
+          error: `端口类型不兼容：${sourceSpec.label || sourceSpec.name}（${sourceSpec.type}）→ ${portSpec.label || portSpec.name}（${portSpec.type}）`,
+        };
+      }
+    }
     if (portSpec && portSpec.multiple === false) {
       const occupied = this.state.edges.some(
         (edge) => edge.target === target && (edge.target_port || '') === portSpec.name,

@@ -12,6 +12,33 @@ export function categoryClass(category) {
   return `cat-${safe}`;
 }
 
+const PORT_ALIASES = {
+  text: 'string',
+  str: 'string',
+  float: 'number',
+  int: 'integer',
+  bool: 'boolean',
+  object: 'dict',
+  list: 'array',
+  obj: 'dict',
+};
+
+/** 端口类型兼容性，与后端 backend/port_types.py 保持一致。 */
+export function normalizePortType(type) {
+  const text = String(type || 'any').trim().toLowerCase();
+  return PORT_ALIASES[text] || text;
+}
+
+export function portTypeCompatible(source, target) {
+  const src = normalizePortType(source);
+  const dst = normalizePortType(target);
+  if (src === 'any' || dst === 'any' || src === 'json' || dst === 'json') return true;
+  if (src === dst) return true;
+  if ((src === 'integer' && dst === 'number') || (src === 'number' && dst === 'integer')) return true;
+  if ((src === 'file' && dst === 'document') || (src === 'document' && dst === 'file')) return true;
+  return false;
+}
+
 const CAT_COLORS = {
   'AI 模型': '#fcfdff',
   基础: '#9aa3ad',
