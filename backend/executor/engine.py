@@ -19,6 +19,7 @@ from typing import Any
 
 from ..config import ExecutorConfig
 from ..node_base import BaseNode, CancelledError, NodeTimeoutError
+from ..port_types import is_compatible
 from ..registry import NodeRegistry
 from ..schema import validate_template
 from ..util import json_safe, now_iso
@@ -27,6 +28,15 @@ from .context import RunContext
 from .state import WorkflowRunState
 
 log = logging.getLogger("floworder.executor")
+
+
+def _port_spec(cls: Any, direction: str, name: Any) -> Any:
+    if cls is None or not name:
+        return None
+    for port in getattr(cls, direction, ()) or ():
+        if getattr(port, "name", None) == name:
+            return port
+    return None
 
 _VAR_RE = re.compile(r"\{\{\s*(?:vars?\.)?([A-Za-z_][\w.]*)\s*\}\}")
 _ENV_RE = re.compile(r"\{\{\s*env\.([A-Za-z_][\w]*)\s*\}\}")
@@ -134,6 +144,22 @@ class WorkflowExecutor:
                 state,
                 "存在未注册的节点类型，无法执行：" + "，".join(unknown),
             )
+
+        for edge in template["edges"]:
+            source_cls = self.resolve(nodes[edge["source"]]["type"])
+            target_cls = self.resolve(nodes[edge["target"]]["type"])
+            source_port = _port_spec(source_cls, "output_ports", edge.get("source_port"))
+            target_port = _port_spec(target_cls, "input_ports", edge.get("target_port"))
+            if source_port is None or target_port is None:
+                continue
+            if not is_compatible(source_port.type, target_port.type):
+                ctx.log(
+                    "",
+                    "端口类型不兼容："
+                    f"{edge['source']}.{source_port.name}（{source_port.type}）→ "
+                    f"{edge['target']}.{target_port.name}（{target_port.type}）",
+                    "warning",
+                )
 
         preds: dict[str, list[str]] = {node_id: [] for node_id in nodes}
         succs: dict[str, list[str]] = {node_id: [] for node_id in nodes}

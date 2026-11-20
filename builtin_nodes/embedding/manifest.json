@@ -1,0 +1,28 @@
+{
+  "id": "embedding",
+  "name": "文本向量化",
+  "description": "调用 OpenAI 兼容 /embeddings 接口，把单个或批量文本转成向量。",
+  "category": "AI 模型",
+  "icon": "∿",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "EmbeddingNode",
+  "input_ports": [{"name": "input", "type": "any", "label": "文本 / 文本数组"}],
+  "output_ports": [
+    {"name": "embedding", "type": "vector", "label": "向量"},
+    {"name": "vectors", "type": "array", "label": "批量向量"},
+    {"name": "dimensions_actual", "type": "integer", "label": "实际维度"},
+    {"name": "usage", "type": "dict", "label": "用量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "provider": {"type": "string", "title": "提供商", "default": "deepseek"},
+      "model": {"type": "string", "title": "Embedding 模型", "default": ""},
+      "text": {"type": "string", "title": "文本（可留空用输入）", "format": "textarea", "default": ""},
+      "dimensions": {"type": "integer", "title": "目标维度（可选）", "default": 0},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 60}
+    }
+  },
+  "requires": {"python": ">=3.10"}
+}

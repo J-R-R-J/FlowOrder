@@ -343,6 +343,53 @@ def _post_json(
     return _decode_json_response(raw, status)
 
 
+def embedding(
+    provider_id: str,
+    model: str,
+    texts: list[str],
+    config: AppConfig,
+    store: SecretStore,
+    *,
+    dimensions: int | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    provider = get_provider(provider_id)
+    if not model:
+        raise ProviderProtocolError("请填写 embedding 模型")
+    if not texts or len(texts) > 64:
+        raise ProviderProtocolError("embedding 输入数量必须在 1-64 之间")
+    if sum(len(item) for item in texts) > 100_000:
+        raise ProviderProtocolError("embedding 输入总字符数超过 100000")
+    key = resolve_api_key(provider, store)
+    if provider.requires_key and not key:
+        raise ProviderProtocolError(f"{provider.name} 未配置 API Key")
+    payload: dict[str, Any] = {"model": model, "input": texts}
+    if dimensions:
+        payload["dimensions"] = int(dimensions)
+    data = _post_json(
+        _endpoint(provider, "/embeddings", config),
+        payload,
+        key,
+        config,
+        store,
+        timeout=timeout,
+    )
+    rows = data.get("data") if isinstance(data.get("data"), list) else []
+    vectors = [
+        row["embedding"]
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get("embedding"), list)
+    ]
+    if len(vectors) != len(texts):
+        raise ProviderProtocolError("embedding 返回数量与输入不一致")
+    return {
+        "vectors": vectors,
+        "dimensions": len(vectors[0]) if vectors else 0,
+        "usage": data.get("usage") if isinstance(data.get("usage"), dict) else {},
+        "model": str(data.get("model") or model),
+    }
+
+
 class ProviderError(RuntimeError):
     def __init__(self, message: str, *, status: int = 0, body: Any = None) -> None:
         super().__init__(message)
