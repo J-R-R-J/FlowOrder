@@ -8,6 +8,7 @@ from typing import Any
 from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import extract_json, parse_json, render_template, resolve_model
 from backend.prompt_safety import sanitize_external
+from backend.pricing import estimate_cost
 from backend.tools import ApprovalGate, ToolPolicy, ToolRuntime
 
 SYSTEM_RULES = """你是一个受沙箱约束的 Agent。你只能调用下面列出的工具，不能编造工具。
@@ -158,6 +159,11 @@ class AgentToolsNode(BaseNode):
             },
             "approval_id": {"type": "string", "title": "已批准的命令审批 ID（可选）", "default": ""},
             "max_total_tokens": {"type": "integer", "title": "Token 预算", "default": 20000},
+            "max_cost_usd": {
+                "type": "number",
+                "title": "费用预算（USD，0 不限制）",
+                "default": 0,
+            },
             "temperature": {"type": "number", "title": "温度", "default": 0.2},
             "max_tokens": {"type": "integer", "title": "单次最大 Token", "default": 1024},
             "timeout": {"type": "number", "title": "单次超时（秒）", "default": 60},
@@ -235,17 +241,22 @@ class AgentToolsNode(BaseNode):
             return None
         return _native_tools(runtime)
 
-    def _chat_config(
-        self, inputs: dict[str, Any], services: dict[str, Any]
-    ) -> tuple["_ChatConfig", "_AgentState", int]:
-        from backend.providers import chat, get_provider
+    def _provider_model(self, config: Any) -> tuple[str, str]:
+        from backend.providers import get_provider
 
-        config, secrets, paths = self._require_services(services)
         provider_id = str(
             self.params.get("provider") or config.agent.default_provider or "deepseek"
         )
         provider = get_provider(provider_id)
-        model = resolve_model(self.params, config, provider)
+        return provider_id, resolve_model(self.params, config, provider)
+
+    def _chat_config(
+        self, inputs: dict[str, Any], services: dict[str, Any]
+    ) -> tuple["_ChatConfig", "_AgentState", int]:
+        from backend.providers import chat
+
+        config, secrets, paths = self._require_services(services)
+        provider_id, model = self._provider_model(config)
 
         def _subagent(task: str, template: str) -> dict[str, Any]:
             result = chat(
@@ -293,6 +304,7 @@ class AgentToolsNode(BaseNode):
         state = _AgentState(runtime=runtime, gate=gate, messages=messages)
         max_steps = max(1, min(int(self.params.get("max_steps") or 6), 20))
         state.budget = max(1000, int(self.params.get("max_total_tokens") or 20000))
+        state.max_cost = max(0.0, float(self.params.get("max_cost_usd") or 0))
         return cfg, state, max_steps
 
     @staticmethod
@@ -304,7 +316,10 @@ class AgentToolsNode(BaseNode):
             "status": status,
             "steps": step,
             "transcript": state.transcript,
-            "usage": {"total_tokens": state.total_tokens},
+            "usage": {
+                "total_tokens": state.total_tokens,
+                "cost_usd": round(state.cost_usd, 6),
+            },
         }
 
     @staticmethod
@@ -317,7 +332,10 @@ class AgentToolsNode(BaseNode):
             "steps": step,
             "transcript": state.transcript,
             "approval": approval,
-            "usage": {"total_tokens": state.total_tokens},
+            "usage": {
+                "total_tokens": state.total_tokens,
+                "cost_usd": round(state.cost_usd, 6),
+            },
         }
 
     def _ask(
@@ -344,6 +362,14 @@ class AgentToolsNode(BaseNode):
         )
         usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
         state.total_tokens += int(usage.get("total_tokens") or 0)
+        cost = estimate_cost(cfg.provider_id, cfg.model, usage)
+        if cost is not None:
+            state.cost_usd += cost
+        if state.max_cost and state.cost_usd > state.max_cost:
+            context.log(
+                "", f"Agent 超过费用预算 ${state.max_cost:.4f}", "warning"
+            )
+            return self._final(state, "费用预算已用尽", step, "cost_exceeded")
         if state.total_tokens <= state.budget:
             return result
         context.log("", f"Agent 超过 Token 预算 {state.budget}", "warning")
@@ -487,7 +513,10 @@ class AgentToolsNode(BaseNode):
             "status": "max_steps",
             "steps": max_steps,
             "transcript": state.transcript,
-            "usage": {"total_tokens": state.total_tokens},
+            "usage": {
+                "total_tokens": state.total_tokens,
+                "cost_usd": round(state.cost_usd, 6),
+            },
         }
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -517,3 +546,5 @@ class _AgentState:
     transcript: list[dict[str, Any]] = field(default_factory=list)
     total_tokens: int = 0
     budget: int = 20000
+    cost_usd: float = 0.0
+    max_cost: float = 0.0

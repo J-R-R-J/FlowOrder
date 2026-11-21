@@ -4,6 +4,7 @@ from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import input_text, render_template, resolve_model
+from backend.pricing import estimate_cost
 
 _ROLES = {"system", "user", "assistant"}
 
@@ -127,6 +128,10 @@ class ChatLLMNode(BaseNode):
         messages = _build_messages(self.params, inputs)
         result = self._invoke(config, secrets, provider_id, model, messages)
         usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+        usage = dict(usage)
+        cost = estimate_cost(provider_id, model, usage)
+        if cost is not None:
+            usage["cost_usd"] = cost
         context.log("", f"对话完成：{len(result.get('text') or '')} 字符", "info")
         return {
             "text": result.get("text") or "",

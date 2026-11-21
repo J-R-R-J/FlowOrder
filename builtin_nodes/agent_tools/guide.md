@@ -22,6 +22,7 @@
 | workspace | `agent_workspace` | 工作区，必须位于 FlowOrder 数据目录内 |
 | max_steps | 6 | 1–20 轮 |
 | max_total_tokens | 20000 | 父 + 子 Agent 的 Token 预算 |
+| max_cost_usd | 0 | 估算费用预算（USD），0 不限制；超过返回 `cost_exceeded` |
 | native_tools | true | 优先用原生 function calling；厂商拒绝时自动降级 JSON 协议 |
 | native_tools=false | — | 强制 JSON 工具协议（兼容不支持 tools 的模型） |
 | approval_id | 空 | 已批准的命令审批 ID，可自动带入 `run_command` |
