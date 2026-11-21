@@ -243,6 +243,7 @@ def build_payload(
     max_tokens: int | None = None,
     reasoning_effort: str = "auto",
     response_format: str = "text",
+    tools: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "model": model,
@@ -259,6 +260,8 @@ def build_payload(
     if provider.id == "deepseek" and "reasoner" in model.lower():
         payload.pop("response_format", None)
         payload.pop("temperature", None)
+    if tools:
+        payload["tools"] = tools
     return payload
 
 
@@ -272,6 +275,8 @@ def _strip_optional(payload: dict[str, Any]) -> dict[str, Any]:
         "thinking",
         "temperature",
         "max_tokens",
+        "tools",
+        "tool_choice",
     ):
         changed.pop(key, None)
     return changed
@@ -430,6 +435,7 @@ def _chat_attempts(
     max_tokens: int | None,
     reasoning_effort: str,
     response_format: str,
+    tools: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     payload = build_payload(
         provider,
@@ -439,6 +445,7 @@ def _chat_attempts(
         max_tokens=max_tokens,
         reasoning_effort=reasoning_effort,
         response_format=response_format,
+        tools=tools,
     )
     return [
         payload,
@@ -509,11 +516,15 @@ def _chat_result(
     reasoning = _message_text(
         message.get("reasoning_content") or message.get("reasoning")
     ).strip()
-    if not text and not reasoning:
+    tool_calls = message.get("tool_calls")
+    if not isinstance(tool_calls, list):
+        tool_calls = []
+    if not text and not reasoning and not tool_calls:
         raise ProviderProtocolError("模型返回了空内容")
     return {
         "text": text,
         "reasoning": reasoning,
+        "tool_calls": tool_calls,
         "finish_reason": first.get("finish_reason"),
         "usage": data.get("usage") if isinstance(data.get("usage"), dict) else {},
         "model": data.get("model") or model,
@@ -536,6 +547,7 @@ def chat(
     max_tokens: int | None = None,
     reasoning_effort: str = "auto",
     response_format: str = "text",
+    tools: list[dict[str, Any]] | None = None,
     timeout: float | None = None,
 ) -> dict[str, Any]:
     provider = get_provider(provider_id)
@@ -551,6 +563,7 @@ def chat(
         max_tokens=max_tokens,
         reasoning_effort=reasoning_effort,
         response_format=response_format,
+        tools=tools,
     )
     started = time.perf_counter()
     data = _post_with_fallback(

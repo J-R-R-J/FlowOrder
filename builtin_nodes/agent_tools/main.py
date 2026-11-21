@@ -82,6 +82,38 @@ def _tool_feedback(outcome: dict[str, Any]) -> str:
     return sanitize_external(text)
 
 
+def _native_tools(runtime: ToolRuntime) -> list[dict[str, Any]]:
+    """把工具目录转成 OpenAI 兼容的 function 定义。"""
+    tools = []
+    for item in runtime.catalog():
+        tools.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": item["name"],
+                    "description": item.get("description") or "",
+                    "parameters": item.get("parameters")
+                    or {"type": "object", "properties": {}},
+                },
+            }
+        )
+    return tools
+
+
+def _call_parts(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    function = call.get("function") if isinstance(call.get("function"), dict) else {}
+    name = str(function.get("name") or "").strip()
+    raw = function.get("arguments")
+    if isinstance(raw, str):
+        parsed = extract_json(raw)
+        arguments = parsed if isinstance(parsed, dict) else {}
+    elif isinstance(raw, dict):
+        arguments = raw
+    else:
+        arguments = {}
+    return name, arguments
+
+
 @register
 class AgentToolsNode(BaseNode):
     type_name = "agent_tools"
@@ -118,6 +150,11 @@ class AgentToolsNode(BaseNode):
                 "default": "[]",
             },
             "max_steps": {"type": "integer", "title": "最大步数", "default": 6},
+            "native_tools": {
+                "type": "boolean",
+                "title": "使用原生 function calling（不支持时自动回退 JSON 协议）",
+                "default": True,
+            },
             "approval_id": {"type": "string", "title": "已批准的命令审批 ID（可选）", "default": ""},
             "max_total_tokens": {"type": "integer", "title": "Token 预算", "default": 20000},
             "temperature": {"type": "number", "title": "温度", "default": 0.2},
@@ -125,6 +162,83 @@ class AgentToolsNode(BaseNode):
             "timeout": {"type": "number", "title": "单次超时（秒）", "default": 60},
         },
     }
+
+    def _handle_native_calls(
+        self,
+        native_calls: list[dict[str, Any]],
+        runtime: ToolRuntime,
+        gate: ApprovalGate,
+        context: Any,
+        messages: list[dict[str, Any]],
+        transcript: list[dict[str, Any]],
+        step: int,
+    ) -> dict[str, Any] | None:
+        messages.append({"role": "assistant", "content": "", "tool_calls": native_calls})
+        for call in native_calls:
+            tool_name, arguments = _call_parts(call)
+            outcome, approval = self._call_tool(
+                tool_name, arguments, runtime, gate, context, transcript, step
+            )
+            if approval is not None:
+                return {
+                    "text": "命令执行需要人工审批",
+                    "status": "awaiting_approval",
+                    "steps": step,
+                    "transcript": transcript,
+                    "approval": approval,
+                    "usage": {},
+                }
+            self._native_tokens += getattr(self, "_sub_tokens", 0)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.get("id") or tool_name,
+                    "content": _tool_feedback(outcome or {}),
+                }
+            )
+        return None
+
+    def _call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+        runtime: ToolRuntime,
+        gate: ApprovalGate,
+        context: Any,
+        transcript: list[dict[str, Any]],
+        step: int,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """执行一次工具调用；需要审批时返回 (None, 审批信息)。"""
+        self._sub_tokens = 0
+        approved = str(self.params.get("approval_id") or "").strip()
+        if tool_name == "run_command" and approved and not arguments.get("approval_id"):
+            arguments = {**arguments, "approval_id": approved}
+        if tool_name == "run_command" and not arguments.get("approval_id"):
+            request = gate.request(
+                "run_command",
+                f"Agent 请求执行命令：{arguments.get('executable', '')}",
+                arguments,
+            )
+            context.log("", f"Agent 请求命令审批：{request.id}", "warning")
+            return None, request.public()
+        outcome = runtime.call(tool_name, arguments)
+        if tool_name == "subagent" and outcome.get("ok"):
+            sub_usage = (outcome.get("result") or {}).get("usage") or {}
+            self._sub_tokens = int(sub_usage.get("total_tokens") or 0)
+        transcript.append(
+            {
+                "step": step,
+                "tool": tool_name,
+                "arguments": arguments,
+                "ok": bool(outcome.get("ok")),
+            }
+        )
+        context.log(
+            "",
+            f"Agent 调用 {tool_name} → {'成功' if outcome.get('ok') else '失败'}",
+            "debug",
+        )
+        return outcome, None
 
     def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
         from backend.providers import chat, get_provider
@@ -175,6 +289,8 @@ class AgentToolsNode(BaseNode):
         budget = max(1000, int(self.params.get("max_total_tokens") or 20000))
         total_tokens = 0
         transcript: list[dict[str, Any]] = []
+        native = bool(self.params.get("native_tools", True))
+        tools = _native_tools(runtime) if native and runtime.catalog() else None
 
         for step in range(1, max_steps + 1):
             context.check_cancelled()
@@ -187,7 +303,8 @@ class AgentToolsNode(BaseNode):
                 temperature=max(0.0, min(2.0, float(self.params.get("temperature", 0.2)))),
                 max_tokens=max(1, min(65536, int(self.params.get("max_tokens") or 1024))),
                 reasoning_effort="auto",
-                response_format="json",
+                response_format="text" if tools else "json",
+                tools=tools,
                 timeout=float(self.params.get("timeout") or 60),
             )
             usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
@@ -201,6 +318,44 @@ class AgentToolsNode(BaseNode):
                     "transcript": transcript,
                     "usage": {"total_tokens": total_tokens},
                 }
+
+            native_calls = result.get("tool_calls") or []
+            if native_calls:
+                self._native_tokens = 0
+                blocked = self._handle_native_calls(
+                    native_calls, runtime, gate, context, messages, transcript, step
+                )
+                if blocked is not None:
+                    blocked["usage"] = {
+                        "total_tokens": total_tokens + self._native_tokens
+                    }
+                    return blocked
+                total_tokens += self._native_tokens
+                continue
+
+            if native:
+                native_text = str(result.get("text") or "").strip()
+                if not native_text:
+                    raise RuntimeError("Agent 返回空内容")
+                native_parsed = extract_json(native_text)
+                action = (
+                    str(native_parsed.get("action") or "").lower()
+                    if isinstance(native_parsed, dict)
+                    else ""
+                )
+                if action == "final":
+                    native_text = str(native_parsed.get("text") or native_text).strip()
+                if action != "tool":
+                    context.log(
+                        "", f"Agent 完成（{step} 步，{total_tokens} tokens）", "info"
+                    )
+                    return {
+                        "text": native_text,
+                        "status": "success",
+                        "steps": step,
+                        "transcript": transcript,
+                        "usage": {"total_tokens": total_tokens},
+                    }
 
             parsed = extract_json(result["text"])
             if not isinstance(parsed, dict):
@@ -221,39 +376,22 @@ class AgentToolsNode(BaseNode):
             arguments = parsed.get("arguments")
             if not isinstance(arguments, dict):
                 arguments = {}
-            approved = str(self.params.get("approval_id") or "").strip()
-            if tool_name == "run_command" and approved and not arguments.get("approval_id"):
-                arguments = {**arguments, "approval_id": approved}
-            if tool_name == "run_command" and not arguments.get("approval_id"):
-                request = gate.request(
-                    "run_command",
-                    f"Agent 请求执行命令：{arguments.get('executable', '')}",
-                    arguments,
-                )
-                context.log("", f"Agent 请求命令审批：{request.id}", "warning")
+            outcome, approval = self._call_tool(
+                tool_name, arguments, runtime, gate, context, transcript, step
+            )
+            if approval is not None:
                 return {
                     "text": "命令执行需要人工审批",
                     "status": "awaiting_approval",
                     "steps": step,
                     "transcript": transcript,
-                    "approval": request.public(),
+                    "approval": approval,
                     "usage": {"total_tokens": total_tokens},
                 }
-            outcome = runtime.call(tool_name, arguments)
-            if tool_name == "subagent" and outcome.get("ok"):
-                sub_usage = (outcome.get("result") or {}).get("usage") or {}
-                total_tokens += int(sub_usage.get("total_tokens") or 0)
-            transcript.append(
-                {
-                    "step": step,
-                    "tool": tool_name,
-                    "arguments": arguments,
-                    "ok": bool(outcome.get("ok")),
-                }
-            )
+            total_tokens += getattr(self, "_sub_tokens", 0)
+            self._sub_tokens = 0
             messages.append({"role": "assistant", "content": result["text"]})
-            messages.append({"role": "user", "content": "工具结果：" + _tool_feedback(outcome)})
-            context.log("", f"Agent 调用 {tool_name} → {'成功' if outcome.get('ok') else '失败'}", "debug")
+            messages.append({"role": "user", "content": "工具结果：" + _tool_feedback(outcome or {})})
 
         return {
             "text": "达到最大步数仍未完成",
