@@ -22,6 +22,7 @@ _MP3_RATES = {
     2: (22050, 24000, 16000),
     0: (11025, 12000, 8000),
 }
+_OGG_UNKNOWN_GRANULE = 0xFFFFFFFFFFFFFFFF
 
 
 def pdf_page_count(data: bytes) -> int | None:
@@ -60,6 +61,26 @@ def _find_sync(data: bytes, start: int, limit: int = 1_048_576) -> int:
     return -1
 
 
+def _mp3_frame(data: bytes, position: int) -> tuple[int, int, int] | None:
+    """解析 MPEG1/2/2.5 Layer III 帧头，返回 (帧长, 采样数, 采样率)。"""
+    header = int.from_bytes(data[position : position + 4], "big")
+    version = (header >> 19) & 3
+    layer = (header >> 17) & 3
+    bitrate_index = (header >> 12) & 0xF
+    rate_index = (header >> 10) & 3
+    padding = (header >> 9) & 1
+    if version == 1 or layer != 1:
+        return None
+    if not 0 < bitrate_index < 15 or rate_index == 3:
+        return None
+    table = 3 if version == 3 else 2
+    bitrate = _MP3_BITRATES[table][bitrate_index]
+    rate = _MP3_RATES[version][rate_index]
+    length = (144 if version == 3 else 72) * bitrate * 1000 // rate + padding
+    samples = 1152 if version == 3 else 576
+    return length, samples, rate
+
+
 def mp3_duration_seconds(data: bytes) -> float | None:
     """按帧头累加采样数，兼容 CBR/VBR；Layer III 之外返回 None。"""
     position = _find_sync(data, _id3_end(data))
@@ -69,33 +90,46 @@ def mp3_duration_seconds(data: bytes) -> float | None:
     sample_rate = 0
     frames = 0
     while position + 4 <= len(data) and frames < 1_000_000:
-        header = int.from_bytes(data[position : position + 4], "big")
-        if header & 0xFFE00000 != 0xFFE00000:
+        frame = _mp3_frame(data, position)
+        if frame is None:
             break
-        version = (header >> 19) & 3
-        layer = (header >> 17) & 3
-        bitrate_index = (header >> 12) & 0xF
-        rate_index = (header >> 10) & 3
-        padding = (header >> 9) & 1
-        if version == 1 or layer != 1 or not 0 < bitrate_index < 15:
+        length, samples, rate = frame
+        if position + length > len(data):
             break
-        if rate_index == 3:
-            break
-        table = 3 if version == 3 else 2
-        bitrate = _MP3_BITRATES[table][bitrate_index]
-        rate = _MP3_RATES[version][rate_index]
-        frame_length = (
-            (144 if version == 3 else 72) * bitrate * 1000 // rate + padding
-        )
-        if frame_length < 4 or position + frame_length > len(data):
-            break
-        total_samples += 1152 if version == 3 else 576
+        total_samples += samples
         sample_rate = rate
-        position += frame_length
+        position += length
         frames += 1
     if not frames or sample_rate <= 0:
         return None
     return total_samples / sample_rate
+
+
+def _ogg_page(
+    data: bytes, position: int
+) -> tuple[int, bytes, int] | None:
+    """返回 (granule, 页体, 下一页偏移)；结构不完整或损坏时返回 None。"""
+    if position + 27 > len(data) or data[position : position + 4] != b"OggS":
+        return None
+    granule = int.from_bytes(data[position + 6 : position + 14], "little")
+    segments = data[position + 26]
+    table_end = position + 27 + segments
+    if table_end > len(data):
+        return None
+    body_length = sum(data[position + 27 : table_end])
+    body_end = table_end + body_length
+    if body_end > len(data):
+        return None
+    return granule, data[table_end:body_end], body_end
+
+
+def _ogg_codec(body: bytes) -> tuple[int, int] | None:
+    """识别 Opus/Vorbis 头，返回 (采样率, pre_skip)。"""
+    if body.startswith(b"OpusHead") and len(body) >= 19:
+        return 48000, int.from_bytes(body[10:12], "little")
+    if body.startswith(b"\x01vorbis") and len(body) >= 16:
+        return int.from_bytes(body[12:16], "little"), 0
+    return None
 
 
 def ogg_duration_seconds(data: bytes) -> float | None:
@@ -106,28 +140,16 @@ def ogg_duration_seconds(data: bytes) -> float | None:
     last_granule = 0
     pages = 0
     while position + 27 <= len(data) and pages < 1_000_000:
-        if data[position : position + 4] != b"OggS":
-            return None
-        granule = int.from_bytes(data[position + 6 : position + 14], "little")
-        segments = data[position + 26]
-        table_end = position + 27 + segments
-        if table_end > len(data):
+        page = _ogg_page(data, position)
+        if page is None:
             break
-        body_length = sum(data[position + 27 : table_end])
-        body_start = table_end
-        body_end = body_start + body_length
-        if body_end > len(data):
-            break
-        body = data[body_start:body_end]
+        granule, body, position = page
         if rate is None:
-            if body.startswith(b"OpusHead") and len(body) >= 19:
-                rate = 48000
-                pre_skip = int.from_bytes(body[10:12], "little")
-            elif body.startswith(b"\x01vorbis") and len(body) >= 16:
-                rate = int.from_bytes(body[12:16], "little")
-        if granule != 0xFFFFFFFFFFFFFFFF:
+            codec = _ogg_codec(body)
+            if codec is not None:
+                rate, pre_skip = codec
+        if granule != _OGG_UNKNOWN_GRANULE:
             last_granule = granule
-        position = body_end
         pages += 1
     if rate is None or rate <= 0 or last_granule <= pre_skip:
         return None

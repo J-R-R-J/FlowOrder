@@ -69,6 +69,21 @@ class ToolRuntime:
         return {"ok": True, "result": result}
 
     def _dispatch(self, name: str, args: dict[str, Any]) -> Any:
+        if name in {"read_file", "glob", "grep"}:
+            return self._dispatch_read(name, args)
+        if name in {"write_file", "edit_file"}:
+            return self._dispatch_write(name, args)
+        if name == "run_command":
+            return self._dispatch_command(args)
+        if name == "skill":
+            return self._dispatch_skill(args)
+        if name == "subagent":
+            return self._run_subagent(args)
+        if name == "workflow":
+            raise ToolDenied("workflow 工具尚未开放")
+        raise ToolDenied(f"未知工具：{name}")
+
+    def _dispatch_read(self, name: str, args: dict[str, Any]) -> Any:
         if name == "read_file":
             return read_file(self.policy, str(args.get("path") or ""))
         if name == "glob":
@@ -77,44 +92,44 @@ class ToolRuntime:
                 str(args.get("pattern") or "**/*"),
                 max_results=_int(args.get("max_results")),
             )
-        if name == "grep":
-            return grep_files(
-                self.policy,
-                str(args.get("pattern") or ""),
-                glob=str(args.get("glob") or "**/*"),
-                case_sensitive=bool(args.get("case_sensitive", False)),
-                max_results=_int(args.get("max_results")),
-            )
+        return grep_files(
+            self.policy,
+            str(args.get("pattern") or ""),
+            glob=str(args.get("glob") or "**/*"),
+            case_sensitive=bool(args.get("case_sensitive", False)),
+            max_results=_int(args.get("max_results")),
+        )
+
+    def _dispatch_write(self, name: str, args: dict[str, Any]) -> Any:
         if name == "write_file":
             return write_file(
-                self.policy, str(args.get("path") or ""), str(args.get("content") or "")
-            )
-        if name == "edit_file":
-            return edit_file(
                 self.policy,
                 str(args.get("path") or ""),
-                str(args.get("old_text") or ""),
-                str(args.get("new_text") or ""),
+                str(args.get("content") or ""),
             )
-        if name == "run_command":
-            return run_command(
-                self.policy,
-                str(args.get("executable") or ""),
-                [str(item) for item in (args.get("arguments") or [])],
-                approval=self.approval,
-                approval_id=str(args.get("approval_id") or ""),
-                timeout=_float(args.get("timeout")),
-                stdin_text=str(args.get("stdin_text") or ""),
-            )
-        if name == "skill":
-            from .skills import read_skill
+        return edit_file(
+            self.policy,
+            str(args.get("path") or ""),
+            str(args.get("old_text") or ""),
+            str(args.get("new_text") or ""),
+        )
 
-            return read_skill(str(args.get("name") or ""))
-        if name == "subagent":
-            return self._run_subagent(args)
-        if name == "workflow":
-            raise ToolDenied("workflow 工具尚未开放")
-        raise ToolDenied(f"未知工具：{name}")
+    def _dispatch_command(self, args: dict[str, Any]) -> Any:
+        return run_command(
+            self.policy,
+            str(args.get("executable") or ""),
+            [str(item) for item in (args.get("arguments") or [])],
+            approval=self.approval,
+            approval_id=str(args.get("approval_id") or ""),
+            timeout=_float(args.get("timeout")),
+            stdin_text=str(args.get("stdin_text") or ""),
+        )
+
+    @staticmethod
+    def _dispatch_skill(args: dict[str, Any]) -> Any:
+        from .skills import read_skill
+
+        return read_skill(str(args.get("name") or ""))
 
     def _run_subagent(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.subagent is None:

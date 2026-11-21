@@ -188,6 +188,32 @@ def _normalize_edges(
     return edges
 
 
+def _group_members(raw: dict[str, Any], seen_nodes: set[str]) -> list[str] | None:
+    raw_ids = raw.get("node_ids")
+    if not isinstance(raw_ids, list):
+        return None
+    members: list[str] = []
+    for item in raw_ids:
+        if isinstance(item, str) and item in seen_nodes and item not in members:
+            members.append(item)
+    return members
+
+
+def _normalize_one_group(
+    raw: Any, index: int, seen_nodes: set[str]
+) -> tuple[dict[str, Any] | None, str]:
+    if not isinstance(raw, dict):
+        return None, f"第 {index + 1} 个分组不是对象，已忽略"
+    group_id = str(raw.get("id") or f"g{index + 1}").strip() or f"g{index + 1}"
+    members = _group_members(raw, seen_nodes)
+    if members is None:
+        return None, f"分组 {group_id} 缺少 node_ids，已忽略"
+    if not members:
+        return None, f"分组 {group_id} 没有有效节点，已忽略"
+    title = str(raw.get("title") or "分组").strip()[:80] or "分组"
+    return {"id": group_id, "title": title, "node_ids": members}, ""
+
+
 def _normalize_groups(
     raw_groups: Any,
     seen_nodes: set[str],
@@ -202,27 +228,16 @@ def _normalize_groups(
     groups: list[dict[str, Any]] = []
     seen_groups: set[str] = set()
     for index, raw in enumerate(raw_groups[:MAX_GROUPS]):
-        if not isinstance(raw, dict):
-            warnings.append(f"第 {index + 1} 个分组不是对象，已忽略")
+        group, warning = _normalize_one_group(raw, index, seen_nodes)
+        if warning:
+            warnings.append(warning)
+        if group is None:
             continue
-        group_id = str(raw.get("id") or f"g{index + 1}").strip() or f"g{index + 1}"
-        if group_id in seen_groups:
-            warnings.append(f"分组 id 重复：{group_id}，已忽略")
+        if group["id"] in seen_groups:
+            warnings.append(f"分组 id 重复：{group['id']}，已忽略")
             continue
-        raw_ids = raw.get("node_ids")
-        if not isinstance(raw_ids, list):
-            warnings.append(f"分组 {group_id} 缺少 node_ids，已忽略")
-            continue
-        members: list[str] = []
-        for item in raw_ids:
-            if isinstance(item, str) and item in seen_nodes and item not in members:
-                members.append(item)
-        if not members:
-            warnings.append(f"分组 {group_id} 没有有效节点，已忽略")
-            continue
-        seen_groups.add(group_id)
-        title = str(raw.get("title") or "分组").strip()[:80] or "分组"
-        groups.append({"id": group_id, "title": title, "node_ids": members})
+        seen_groups.add(group["id"])
+        groups.append(group)
     if len(raw_groups) > MAX_GROUPS:
         warnings.append(f"分组数量超过上限 {MAX_GROUPS}，已截断")
     return groups
