@@ -7,6 +7,13 @@ from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import extract_json, parse_json, pick_path, render_template, resolve_model
 
 
+def _dict_text(payload: dict[str, Any]) -> str | None:
+    for key in ("text", "content", "message", "query", "input"):
+        if key in payload and isinstance(payload[key], str):
+            return payload[key]
+    return None
+
+
 def _input_text(inputs: dict[str, Any], field: str = "") -> str:
     payload = pick_path(inputs, field, None) if field else inputs.get("input")
     if payload is None:
@@ -14,12 +21,23 @@ def _input_text(inputs: dict[str, Any], field: str = "") -> str:
     if isinstance(payload, str):
         return payload
     if isinstance(payload, dict):
-        for key in ("text", "content", "message", "query", "input"):
-            if key in payload and isinstance(payload[key], str):
-                return payload[key]
-    if payload is None:
-        return ""
-    return json.dumps(payload, ensure_ascii=False)
+        text = _dict_text(payload)
+        return text if text is not None else json.dumps(payload, ensure_ascii=False)
+    return "" if payload is None else json.dumps(payload, ensure_ascii=False)
+
+
+def _category(item: Any) -> dict[str, str] | None:
+    if isinstance(item, str):
+        return {"label": item, "description": ""}
+    if not isinstance(item, dict):
+        return None
+    label = str(item.get("label") or item.get("name") or "").strip()
+    if not label:
+        return None
+    return {
+        "label": label,
+        "description": str(item.get("description") or item.get("desc") or ""),
+    }
 
 
 def _parse_categories(raw_categories: Any) -> list[dict[str, str]]:
@@ -27,21 +45,7 @@ def _parse_categories(raw_categories: Any) -> list[dict[str, str]]:
         raw_categories = raw_categories.get("categories", [])
     if not isinstance(raw_categories, list):
         raise ValueError("分类定义必须是 JSON 数组")
-    categories: list[dict[str, str]] = []
-    for item in raw_categories[:8]:
-        if isinstance(item, str):
-            categories.append({"label": item, "description": ""})
-            continue
-        if not isinstance(item, dict):
-            continue
-        label = str(item.get("label") or item.get("name") or "").strip()
-        if label:
-            categories.append(
-                {
-                    "label": label,
-                    "description": str(item.get("description") or item.get("desc") or ""),
-                }
-            )
+    categories = [cat for cat in (_category(item) for item in raw_categories[:8]) if cat]
     if not categories:
         raise ValueError("请至少配置一个分类")
     return categories
@@ -54,26 +58,44 @@ def _resolve_query(params: dict[str, Any], inputs: dict[str, Any]) -> str:
     return _input_text(inputs, str(params.get("input_field") or "").strip())
 
 
-def _classify(parsed: dict[str, Any], text: str, categories: list[dict[str, str]]) -> tuple[int, str]:
-    classification_id = 0
+def _id_from_parsed(parsed: dict[str, Any], count: int) -> int:
     for key in ("classificationId", "classification_id", "id", "index", "categoryId"):
         try:
             candidate = int(parsed.get(key))
         except (TypeError, ValueError):
             continue
-        if 1 <= candidate <= len(categories):
-            classification_id = candidate
-            break
+        if 1 <= candidate <= count:
+            return candidate
+    return 0
+
+
+def _label_match(categories: list[dict[str, str]], label: str) -> tuple[int, str] | None:
+    lowered = label.lower()
+    for index, item in enumerate(categories):
+        if item["label"].lower() == lowered:
+            return index + 1, item["label"]
+    return None
+
+
+def _text_match(categories: list[dict[str, str]], text: str) -> tuple[int, str] | None:
+    lowered = str(text or "").lower()
+    for index, item in enumerate(categories):
+        if item["label"].lower() in lowered:
+            return index + 1, item["label"]
+    return None
+
+
+def _classify(parsed: dict[str, Any], text: str, categories: list[dict[str, str]]) -> tuple[int, str]:
+    classification_id = _id_from_parsed(parsed, len(categories))
     label = str(parsed.get("label") or parsed.get("intent") or "").strip()
     if not classification_id and label:
-        for index, item in enumerate(categories):
-            if item["label"].lower() == label.lower():
-                return index + 1, item["label"]
+        matched = _label_match(categories, label)
+        if matched:
+            return matched
     if not classification_id:
-        lowered = str(text or "").lower()
-        for index, item in enumerate(categories):
-            if item["label"].lower() in lowered:
-                return index + 1, item["label"]
+        matched = _text_match(categories, text)
+        if matched:
+            return matched
     if classification_id:
         return classification_id, categories[classification_id - 1]["label"]
     return 0, label or "未命中"
@@ -130,14 +152,14 @@ class IntentNode(BaseNode):
         },
     }
 
-    def _provider(self, config: Any) -> tuple[str, str]:
+    def _provider(self, config: Any) -> tuple[str, str, Any]:
         from backend.providers import get_provider
 
         provider_id = str(
             self.params.get("provider") or config.agent.default_provider or "deepseek"
         )
         provider = get_provider(provider_id)
-        return provider_id, resolve_model(self.params, config, provider)
+        return provider_id, resolve_model(self.params, config, provider), provider
 
     def _prompt(self, categories: list[dict[str, Any]], query: str) -> tuple[str, str]:
         catalog = "\n".join(
@@ -157,22 +179,21 @@ class IntentNode(BaseNode):
         )
         return system_prompt, prompt
 
-    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        from backend.providers import chat
-
-        services = getattr(context, "services", {}) or {}
+    def _setup(self, services: dict[str, Any], inputs: dict[str, Any]):
         config = services.get("config")
         secrets = services.get("secrets")
         if config is None or secrets is None:
             raise RuntimeError("意图识别节点缺少运行服务（config/secrets）")
-
-        raw_categories = parse_json(self.params.get("categories"), [])
-        categories = _parse_categories(raw_categories)
+        categories = _parse_categories(parse_json(self.params.get("categories"), []))
         query = _resolve_query(self.params, inputs)
         if not query.strip():
             raise ValueError("分类输入为空")
+        return config, secrets, categories, query
 
-        provider_id, model = self._provider(config)
+    def _invoke(self, config, secrets, categories, query):
+        from backend.providers import chat
+
+        provider_id, model, provider = self._provider(config)
         system_prompt, prompt = self._prompt(categories, query)
         result = chat(
             provider_id=provider_id,
@@ -189,12 +210,14 @@ class IntentNode(BaseNode):
             response_format="json",
             timeout=float(self.params.get("timeout") or 60),
         )
+        return result, provider
+
+    def _result(self, result, provider, categories, context) -> dict[str, Any]:
         parsed = extract_json(result["text"]) or {}
         if isinstance(parsed, list) and parsed:
             parsed = parsed[0]
         if not isinstance(parsed, dict):
             parsed = {}
-
         classification_id, label = _classify(parsed, result["text"], categories)
         reason = str(parsed.get("reason") or "").strip()[:500]
         port = f"case_{classification_id}" if 1 <= classification_id <= 4 else "else"
@@ -222,3 +245,10 @@ class IntentNode(BaseNode):
             "usage": result["usage"],
             "_active_ports": [port],
         }
+
+    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        config, secrets, categories, query = self._setup(
+            getattr(context, "services", {}) or {}, inputs
+        )
+        result, provider = self._invoke(config, secrets, categories, query)
+        return self._result(result, provider, categories, context)
