@@ -122,7 +122,6 @@ def _open_windows(path: Path, *, write: bool, append: bool) -> tuple[int, Path]:
         kernel32.CloseHandle(handle)
         raise SafePathError("无法读取文件属性")
     final = Path(_win_final_path(handle))
-    _check_root(final, None)
     return int(handle), final
 
 
@@ -199,6 +198,11 @@ def write_bytes(
     append: bool = False,
 ) -> int:
     target = Path(path)
+    if root is not None:
+        try:
+            target.resolve().relative_to(Path(root).resolve())
+        except ValueError as exc:
+            raise SafePathError("写入路径越出允许目录") from exc
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, _final = _open_fd(target, write=True, append=append, root=root)
     try:
