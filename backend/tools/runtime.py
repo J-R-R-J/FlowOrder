@@ -18,15 +18,95 @@ from .write import edit_file, write_file
 
 SubagentHandler = Callable[[str, str], dict[str, Any]]
 
+def _schema(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+
+
 _SPECS: dict[str, dict[str, Any]] = {
-    "read_file": {"risk": "read", "description": "读取工作区内文本文件（2MB 上限）"},
-    "glob": {"risk": "read", "description": "按 glob 查找工作区文件"},
-    "grep": {"risk": "read", "description": "用正则搜索工作区文本"},
-    "write_file": {"risk": "write", "description": "写入/覆盖工作区文本文件（1MB 上限）"},
-    "edit_file": {"risk": "write", "description": "把唯一出现的文本替换一次"},
-    "run_command": {"risk": "high", "description": "执行白名单绝对路径命令（需审批）"},
-    "skill": {"risk": "read", "description": "读取内置节点的使用指南（guide.md）"},
-    "subagent": {"risk": "read", "description": "交给只读子 Agent 处理一段独立任务"},
+    "read_file": {
+        "risk": "read",
+        "description": "读取工作区内文本文件（2MB 上限）",
+        "parameters": _schema({"path": {"type": "string"}}, ["path"]),
+    },
+    "glob": {
+        "risk": "read",
+        "description": "按 glob 查找工作区文件",
+        "parameters": _schema(
+            {
+                "pattern": {"type": "string"},
+                "max_results": {"type": "integer"},
+            },
+            ["pattern"],
+        ),
+    },
+    "grep": {
+        "risk": "read",
+        "description": "用正则搜索工作区文本",
+        "parameters": _schema(
+            {
+                "pattern": {"type": "string"},
+                "glob": {"type": "string"},
+                "case_sensitive": {"type": "boolean"},
+                "max_results": {"type": "integer"},
+            },
+            ["pattern"],
+        ),
+    },
+    "write_file": {
+        "risk": "write",
+        "description": "写入/覆盖工作区文本文件（1MB 上限）",
+        "parameters": _schema(
+            {"path": {"type": "string"}, "content": {"type": "string"}},
+            ["path", "content"],
+        ),
+    },
+    "edit_file": {
+        "risk": "write",
+        "description": "把唯一出现的文本替换一次",
+        "parameters": _schema(
+            {
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"},
+            },
+            ["path", "old_text", "new_text"],
+        ),
+    },
+    "run_command": {
+        "risk": "high",
+        "description": "执行白名单绝对路径命令（需审批）",
+        "parameters": _schema(
+            {
+                "executable": {"type": "string"},
+                "arguments": {"type": "array", "items": {"type": "string"}},
+                "approval_id": {"type": "string"},
+                "timeout": {"type": "number"},
+                "stdin_text": {"type": "string"},
+            },
+            ["executable"],
+        ),
+    },
+    "skill": {
+        "risk": "read",
+        "description": "读取内置节点的使用指南（guide.md）",
+        "parameters": _schema({"name": {"type": "string"}}, ["name"]),
+    },
+    "subagent": {
+        "risk": "read",
+        "description": "交给只读子 Agent 处理一段独立任务",
+        "parameters": _schema(
+            {
+                "task": {"type": "string"},
+                "template": {"type": "string", "enum": ["readonly"]},
+            },
+            ["task"],
+        ),
+    },
 }
 
 
