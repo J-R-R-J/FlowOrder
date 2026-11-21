@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .estop import is_active, reason
+
 
 class DesktopDenied(RuntimeError):
     """桌面操作被策略拒绝。"""
@@ -22,6 +24,8 @@ class DesktopPolicy:
     max_coordinate: int = 10000
 
     def require(self, capability: str) -> None:
+        if is_active():
+            raise DesktopDenied(f"紧急停止已触发：{reason()}")
         if not self.enabled:
             raise DesktopDenied("桌面自动化未启用（阶段五默认关闭）")
         flags = {

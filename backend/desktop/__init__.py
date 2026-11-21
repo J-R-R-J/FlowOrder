@@ -4,6 +4,7 @@
 可读的窗口枚举，后续节点只能通过同一套策略调用，不允许直接碰 ctypes。
 """
 
+from . import estop
 from .inputs import plan_keys, plan_mouse, plan_text, execute_plan
 from .policy import DesktopDenied, DesktopPolicy
 from .screens import plan_capture
@@ -12,6 +13,7 @@ from .windows import WindowInfo, find_window, list_windows, plan_focus
 __all__ = [
     "DesktopDenied",
     "DesktopPolicy",
+    "estop",
     "WindowInfo",
     "execute_plan",
     "find_window",
