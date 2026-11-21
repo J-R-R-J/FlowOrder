@@ -1,0 +1,29 @@
+{
+  "id": "deepseek_search",
+  "name": "DeepSeek 网页搜索",
+  "description": "调用 DeepSeek Search 接口检索网页，输出标题/链接/摘要；（官方独立端点未公开时按 /v1/tools/search 调用）。",
+  "category": "网络",
+  "icon": "⌕",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "DeepSeekSearchNode",
+  "input_ports": [
+    {"name": "query", "type": "string", "label": "查询"},
+    {"name": "input", "type": "any", "label": "查询 / 输入"}
+  ],
+  "output_ports": [
+    {"name": "results", "type": "array", "label": "搜索结果"},
+    {"name": "count", "type": "integer", "label": "数量"},
+    {"name": "raw", "type": "dict", "label": "原始响应"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "query": {"type": "string", "title": "查询（可留空用输入）", "default": ""},
+      "api_key": {"type": "string", "title": "API Key（可留空用设置页）", "default": ""},
+      "base_url": {"type": "string", "title": "API 基址", "default": "https://api.deepseek.com"},
+      "max_results": {"type": "integer", "title": "最大结果数", "default": 10},
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 60}
+    }
+  }
+}

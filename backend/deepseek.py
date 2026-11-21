@@ -152,6 +152,24 @@ def fetch_url(url: str, *, key: str, base_url: str = "", timeout: float = 60.0) 
     return post_json("/v1/tools/fetch", {"url": url}, key=key, base_url=base_url, timeout=timeout)
 
 
+def search_web(
+    query: str,
+    *,
+    key: str,
+    base_url: str = "",
+    max_results: int = 10,
+    timeout: float = 60.0,
+) -> dict[str, Any]:
+    """DeepSeek 搜索端点；官方文档未给出独立路径时按 /v1/tools/search 调用。"""
+    return post_json(
+        "/v1/tools/search",
+        {"query": query, "max_results": max(1, min(50, int(max_results)))},
+        key=key,
+        base_url=base_url,
+        timeout=timeout,
+    )
+
+
 def model_chat(
     prompt: str,
     *,
