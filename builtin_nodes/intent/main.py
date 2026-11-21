@@ -130,27 +130,16 @@ class IntentNode(BaseNode):
         },
     }
 
-    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        from backend.providers import chat, get_provider
-
-        services = getattr(context, "services", {}) or {}
-        config = services.get("config")
-        secrets = services.get("secrets")
-        if config is None or secrets is None:
-            raise RuntimeError("意图识别节点缺少运行服务（config/secrets）")
-
-        raw_categories = parse_json(self.params.get("categories"), [])
-        categories = _parse_categories(raw_categories)
-        query = _resolve_query(self.params, inputs)
-        if not query.strip():
-            raise ValueError("分类输入为空")
+    def _provider(self, config: Any) -> tuple[str, str]:
+        from backend.providers import get_provider
 
         provider_id = str(
             self.params.get("provider") or config.agent.default_provider or "deepseek"
         )
         provider = get_provider(provider_id)
-        model = resolve_model(self.params, config, provider)
+        return provider_id, resolve_model(self.params, config, provider)
 
+    def _prompt(self, categories: list[dict[str, Any]], query: str) -> tuple[str, str]:
         catalog = "\n".join(
             f"{index + 1}. {item['label']}"
             + (f"：{item['description']}" if item["description"] else "")
@@ -166,6 +155,25 @@ class IntentNode(BaseNode):
             '只返回 JSON：{"classificationId": 1, "label": "类别名", "reason": "简短原因"}。'
             '无法归类时 classificationId 使用 0，label 使用 "未命中"。'
         )
+        return system_prompt, prompt
+
+    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        from backend.providers import chat
+
+        services = getattr(context, "services", {}) or {}
+        config = services.get("config")
+        secrets = services.get("secrets")
+        if config is None or secrets is None:
+            raise RuntimeError("意图识别节点缺少运行服务（config/secrets）")
+
+        raw_categories = parse_json(self.params.get("categories"), [])
+        categories = _parse_categories(raw_categories)
+        query = _resolve_query(self.params, inputs)
+        if not query.strip():
+            raise ValueError("分类输入为空")
+
+        provider_id, model = self._provider(config)
+        system_prompt, prompt = self._prompt(categories, query)
         result = chat(
             provider_id=provider_id,
             model=model,
