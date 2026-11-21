@@ -1,0 +1,33 @@
+{
+  "id": "structured_generator",
+  "name": "结构化生成",
+  "description": "调用模型按 JSON Schema 生成结构，校验失败自动纠正重试，输出 parsed/valid/errors。",
+  "category": "AI 模型",
+  "icon": "{}",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "StructuredGeneratorNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "输入"}
+  ],
+  "output_ports": [
+    {"name": "parsed", "type": "any", "label": "解析结果"},
+    {"name": "valid", "type": "boolean", "label": "有效"},
+    {"name": "errors", "type": "array", "label": "错误"},
+    {"name": "usage", "type": "dict", "label": "用量"},
+    {"name": "text", "type": "string", "label": "最终文本"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "provider": {"type": "string", "title": "提供商（留空用默认）", "default": ""},
+      "model": {"type": "string", "title": "模型（留空用默认）", "default": ""},
+      "system_prompt": {"type": "string", "title": "系统提示词", "format": "textarea", "default": "你只输出符合给定 JSON Schema 的 JSON，不要解释。"},
+      "prompt": {"type": "string", "title": "提示词", "format": "textarea", "default": "{{input}}"},
+      "schema": {"type": "string", "title": "JSON Schema", "format": "textarea", "default": "{\n  \"type\": \"object\",\n  \"required\": [],\n  \"properties\": {}\n}"},
+      "max_retries": {"type": "integer", "title": "校验失败重试次数", "default": 1},
+      "temperature": {"type": "number", "title": "温度", "default": 0.2},
+      "max_tokens": {"type": "integer", "title": "最大 Token", "default": 1024}
+    }
+  }
+}

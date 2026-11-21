@@ -3,65 +3,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from backend.json_schema import validate
 from backend.node_base import BaseNode, PortSpec, register
 from backend.node_utils import extract_json, input_text, parse_json
-
-_TYPE_CHECKS = {
-    "object": dict,
-    "array": list,
-    "string": str,
-    "boolean": bool,
-    "integer": int,
-    "number": (int, float),
-}
-
-
-def _check_type(value: Any, expected: str, path: str, errors: list[str]) -> None:
-    check = _TYPE_CHECKS.get(expected)
-    if check is None:
-        return
-    if expected in {"integer", "number"} and isinstance(value, bool):
-        errors.append(f"{path} 应为 {expected}")
-        return
-    if not isinstance(value, check):
-        errors.append(f"{path} 应为 {expected}")
-
-
-def _validate_object(
-    value: dict, schema: dict, path: str, errors: list[str], depth: int
-) -> None:
-    for key in schema.get("required") or []:
-        if isinstance(key, str) and key not in value:
-            errors.append(f"{path}.{key} 缺失")
-    properties = schema.get("properties")
-    if not isinstance(properties, dict):
-        return
-    for key, child in properties.items():
-        if key in value:
-            _validate(value[key], child, f"{path}.{key}", errors, depth + 1)
-
-
-def _validate_array(
-    value: list, schema: dict, path: str, errors: list[str], depth: int
-) -> None:
-    items = schema.get("items")
-    if not isinstance(items, dict):
-        return
-    for index, item in enumerate(value):
-        _validate(item, items, f"{path}[{index}]", errors, depth + 1)
-
-
-def _validate(value: Any, schema: Any, path: str, errors: list[str], depth: int = 0) -> None:
-    if depth > 32 or not isinstance(schema, dict):
-        return
-    expected = schema.get("type")
-    if isinstance(expected, str):
-        _check_type(value, expected, path, errors)
-    if expected == "object" and isinstance(value, dict):
-        _validate_object(value, schema, path, errors, depth)
-    if expected == "array" and isinstance(value, list):
-        _validate_array(value, schema, path, errors, depth)
-
 
 def _parse_text(text: str, autofix: bool) -> tuple[Any, list[str]]:
     try:
@@ -121,7 +65,7 @@ class OutputParserNode(BaseNode):
             raise ValueError("schema 必须是 JSON 对象")
         parsed, errors = _parse_text(text, bool(self.params.get("autofix", True)))
         if not errors:
-            _validate(parsed, schema, "$", errors)
+            errors.extend(validate(parsed, schema))
         valid = not errors
         if not valid and bool(self.params.get("strict", False)):
             raise ValueError("；".join(errors[:5]))

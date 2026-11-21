@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
-from backend.node_utils import input_text, render_template, resolve_model
+from backend.node_utils import input_text, render_template, resolve_provider
 from backend.pricing import estimate_cost
 
 _ROLES = {"system", "user", "assistant"}
@@ -101,11 +101,8 @@ class ChatLLMNode(BaseNode):
         secrets = services.get("secrets")
         if config is None or secrets is None:
             raise RuntimeError("对话节点缺少模型服务")
-        provider_id = str(
-            self.params.get("provider") or config.agent.default_provider or "deepseek"
-        )
-        provider = get_provider(provider_id)
-        return config, secrets, provider_id, provider, resolve_model(self.params, config, provider)
+        provider_id, provider, model = resolve_provider(self.params, config)
+        return config, secrets, provider_id, provider, model
 
     def _invoke(self, config, secrets, provider_id, model, messages):
         from backend.providers import chat

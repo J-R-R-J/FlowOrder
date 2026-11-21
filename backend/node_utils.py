@@ -112,6 +112,17 @@ def resolve_model(params: dict[str, Any], config: Any, provider: Any) -> str:
     return model
 
 
+def resolve_provider(params: dict[str, Any], config: Any) -> tuple[str, Any, str]:
+    """解析节点参数里的厂商与模型，供各 AI 节点共用。"""
+    from .providers import get_provider
+
+    provider_id = str(
+        params.get("provider") or config.agent.default_provider or "deepseek"
+    )
+    provider = get_provider(provider_id)
+    return provider_id, provider, resolve_model(params, config, provider)
+
+
 def extract_json(text: str) -> Any:
     """从模型输出里尽量提取 JSON：纯 JSON、``` 代码块、首个 {...}/[...] 片段。"""
     try:

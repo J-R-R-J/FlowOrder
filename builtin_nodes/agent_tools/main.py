@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.node_base import BaseNode, PortSpec, register
-from backend.node_utils import extract_json, parse_json, render_template, resolve_model
+from backend.node_utils import extract_json, parse_json, render_template, resolve_provider
 from backend.prompt_safety import sanitize_external
 from backend.pricing import estimate_cost
 from backend.tools import ApprovalGate, ToolPolicy, ToolRuntime
@@ -242,13 +242,8 @@ class AgentToolsNode(BaseNode):
         return _native_tools(runtime)
 
     def _provider_model(self, config: Any) -> tuple[str, str]:
-        from backend.providers import get_provider
-
-        provider_id = str(
-            self.params.get("provider") or config.agent.default_provider or "deepseek"
-        )
-        provider = get_provider(provider_id)
-        return provider_id, resolve_model(self.params, config, provider)
+        provider_id, _provider, model = resolve_provider(self.params, config)
+        return provider_id, model
 
     def _chat_config(
         self, inputs: dict[str, Any], services: dict[str, Any]
