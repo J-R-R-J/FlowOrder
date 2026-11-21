@@ -1,0 +1,30 @@
+{
+  "id": "vision_to_text",
+  "name": "图像理解",
+  "description": "把本地图片（PNG/JPEG/GIF/WEBP）以 data URL 交给多模态模型，按提示词输出文本。",
+  "category": "AI 模型",
+  "icon": "◉",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "VisionToTextNode",
+  "input_ports": [
+    {"name": "image", "type": "any", "label": "图片 / 路径"},
+    {"name": "input", "type": "any", "label": "提示词"}
+  ],
+  "output_ports": [
+    {"name": "text", "type": "string", "label": "文本"},
+    {"name": "model", "type": "string", "label": "模型"},
+    {"name": "usage", "type": "dict", "label": "用量"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "provider": {"type": "string", "title": "提供商（留空用默认）", "default": ""},
+      "model": {"type": "string", "title": "模型（留空用默认）", "default": ""},
+      "image": {"type": "string", "title": "图片路径（可留空用输入）", "default": ""},
+      "prompt": {"type": "string", "title": "提示词", "format": "textarea", "default": "描述这张图片的内容。"},
+      "system_prompt": {"type": "string", "title": "系统提示词", "format": "textarea", "default": ""},
+      "max_mb": {"type": "integer", "title": "图片大小上限（MB）", "default": 10}
+    }
+  }
+}
