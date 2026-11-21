@@ -28,6 +28,13 @@ def _as_number(value: Any, default: float) -> float:
     return number
 
 
+def _normalize_name(template: dict[str, Any], warnings: list[str]) -> None:
+    name = template.get("name")
+    if not isinstance(name, str) or not name.strip():
+        template["name"] = "未命名流程"
+        warnings.append("模板缺少 name，已使用“未命名流程”")
+
+
 def _normalize_meta(
     template: dict[str, Any], errors: list[str], warnings: list[str]
 ) -> None:
@@ -35,20 +42,14 @@ def _normalize_meta(
     if not isinstance(template.get("schemaVersion"), str):
         template["schemaVersion"] = SCHEMA_VERSION
         warnings.append("schemaVersion 不是字符串，已回退为 1.0.0")
-
-    name = template.get("name")
-    if not isinstance(name, str) or not name.strip():
-        template["name"] = "未命名流程"
-        warnings.append("模板缺少 name，已使用“未命名流程”")
+    _normalize_name(template, warnings)
     template["description"] = str(template.get("description") or "")
-
     template_id = template.get("id")
     if template_id is not None and (
         not isinstance(template_id, str) or not template_id.strip()
     ):
         warnings.append("模板 id 为空，将在保存时生成")
         template.pop("id", None)
-
     variables = template.get("variables", {})
     if variables is None:
         variables = {}
@@ -56,6 +57,86 @@ def _normalize_meta(
         errors.append("variables 必须是 JSON 对象")
         variables = {}
     template["variables"] = variables
+
+
+def _node_identity(
+    raw: Any,
+    index: int,
+    errors: list[str],
+    warnings: list[str],
+    seen_nodes: set[str],
+) -> tuple[str, str] | None:
+    if not isinstance(raw, dict):
+        errors.append(f"第 {index + 1} 个节点不是对象")
+        return None
+    node_id = raw.get("id")
+    if not isinstance(node_id, str) or not node_id.strip():
+        node_id = f"n{index + 1}"
+        warnings.append(f"第 {index + 1} 个节点缺少 id，已生成 {node_id}")
+    node_id = node_id.strip()
+    if node_id in seen_nodes:
+        errors.append(f"节点 id 重复：{node_id}")
+        return None
+    seen_nodes.add(node_id)
+    node_type = raw.get("type")
+    if not isinstance(node_type, str) or not node_type.strip():
+        errors.append(f"节点 {node_id} 缺少 type")
+        return None
+    return node_id, node_type.strip()
+
+
+def _node_params(raw: dict[str, Any], node_id: str, errors: list[str]) -> dict[str, Any]:
+    params = raw.get("params", {})
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        errors.append(f"节点 {node_id} 的 params 必须是对象")
+        params = {}
+    return params
+
+
+def _node_flags(raw: dict[str, Any], node: dict[str, Any]) -> None:
+    for key in ("muted", "bypassed", "collapsed", "cache"):
+        if raw.get(key) is True:
+            node[key] = True
+
+
+def _node_extras(raw: dict[str, Any], node: dict[str, Any]) -> None:
+    label = raw.get("label")
+    if label is not None and not isinstance(label, str):
+        label = str(label)
+    if label:
+        node["label"] = label[:120]
+    _node_flags(raw, node)
+    param_ports = raw.get("param_ports")
+    if isinstance(param_ports, list):
+        clean_ports = [
+            str(item) for item in param_ports if isinstance(item, str) and item
+        ]
+        if clean_ports:
+            node["param_ports"] = clean_ports[:64]
+
+
+def _normalize_node(
+    raw: Any,
+    index: int,
+    errors: list[str],
+    warnings: list[str],
+    seen_nodes: set[str],
+) -> dict[str, Any] | None:
+    identity = _node_identity(raw, index, errors, warnings, seen_nodes)
+    if identity is None:
+        return None
+    node_id, node_type = identity
+    node: dict[str, Any] = {
+        "id": node_id,
+        "type": node_type,
+        "params": _node_params(raw, node_id, errors),
+        "x": _as_number(raw.get("x"), 80.0 + (index % 4) * 280.0),
+        "y": _as_number(raw.get("y"), 80.0 + (index // 4) * 160.0),
+    }
+    _node_extras(raw, node)
+    return node
 
 
 def _normalize_nodes(
@@ -75,63 +156,65 @@ def _normalize_nodes(
         return None
     if require_nodes and not raw_nodes:
         errors.append("流程至少需要一个节点")
-
     nodes: list[dict[str, Any]] = []
     seen_nodes: set[str] = set()
     for index, raw in enumerate(raw_nodes):
-        if not isinstance(raw, dict):
-            errors.append(f"第 {index + 1} 个节点不是对象")
-            continue
-        node_id = raw.get("id")
-        if not isinstance(node_id, str) or not node_id.strip():
-            node_id = f"n{index + 1}"
-            warnings.append(f"第 {index + 1} 个节点缺少 id，已生成 {node_id}")
-        node_id = node_id.strip()
-        if node_id in seen_nodes:
-            errors.append(f"节点 id 重复：{node_id}")
-            continue
-        seen_nodes.add(node_id)
-
-        node_type = raw.get("type")
-        if not isinstance(node_type, str) or not node_type.strip():
-            errors.append(f"节点 {node_id} 缺少 type")
-            continue
-
-        params = raw.get("params", {})
-        if params is None:
-            params = {}
-        if not isinstance(params, dict):
-            errors.append(f"节点 {node_id} 的 params 必须是对象")
-            params = {}
-
-        label = raw.get("label")
-        if label is not None and not isinstance(label, str):
-            label = str(label)
-
-        node = {
-            "id": node_id,
-            "type": node_type.strip(),
-            "params": params,
-            "x": _as_number(raw.get("x"), 80.0 + (index % 4) * 280.0),
-            "y": _as_number(raw.get("y"), 80.0 + (index // 4) * 160.0),
-        }
-        if label:
-            node["label"] = label[:120]
-        if raw.get("muted") is True:
-            node["muted"] = True
-        if raw.get("bypassed") is True:
-            node["bypassed"] = True
-        if raw.get("collapsed") is True:
-            node["collapsed"] = True
-        if raw.get("cache") is True:
-            node["cache"] = True
-        param_ports = raw.get("param_ports")
-        if isinstance(param_ports, list):
-            clean_ports = [str(item) for item in param_ports if isinstance(item, str) and item]
-            if clean_ports:
-                node["param_ports"] = clean_ports[:64]
-        nodes.append(node)
+        node = _normalize_node(raw, index, errors, warnings, seen_nodes)
+        if node is not None:
+            nodes.append(node)
     return nodes
+
+
+def _edge_endpoints(
+    raw: Any, index: int, seen_nodes: set[str], errors: list[str]
+) -> tuple[str, str] | None:
+    if not isinstance(raw, dict):
+        errors.append(f"第 {index + 1} 条连线不是对象")
+        return None
+    source = raw.get("source")
+    target = raw.get("target")
+    if not isinstance(source, str) or source not in seen_nodes:
+        errors.append(f"第 {index + 1} 条连线的 source 不存在")
+        return None
+    if not isinstance(target, str) or target not in seen_nodes:
+        errors.append(f"第 {index + 1} 条连线的 target 不存在")
+        return None
+    if source == target:
+        errors.append(f"节点 {source} 不能连接到自己")
+        return None
+    return source, target
+
+
+def _normalize_edge(
+    raw: Any,
+    index: int,
+    seen_nodes: set[str],
+    seen_edges: set[tuple[str, str, str, str]],
+    errors: list[str],
+    warnings: list[str],
+    count: int,
+) -> dict[str, Any] | None:
+    endpoints = _edge_endpoints(raw, index, seen_nodes, errors)
+    if endpoints is None:
+        return None
+    source, target = endpoints
+    source_port = raw.get("source_port") or raw.get("sourcePort") or ""
+    target_port = raw.get("target_port") or raw.get("targetPort") or ""
+    key = (source, target, str(source_port), str(target_port))
+    if key in seen_edges:
+        warnings.append(f"忽略重复连线：{source} → {target}")
+        return None
+    seen_edges.add(key)
+    edge_id = raw.get("id")
+    if not isinstance(edge_id, str) or not edge_id:
+        edge_id = f"e-{source}-{target}-{count}"
+    return {
+        "id": edge_id,
+        "source": source,
+        "target": target,
+        "source_port": str(source_port),
+        "target_port": str(target_port),
+    }
 
 
 def _normalize_edges(
@@ -148,43 +231,14 @@ def _normalize_edges(
     if len(raw_edges) > MAX_EDGES:
         errors.append(f"连线数量超过上限 {MAX_EDGES}")
         return None
-
     edges: list[dict[str, Any]] = []
     seen_edges: set[tuple[str, str, str, str]] = set()
     for index, raw in enumerate(raw_edges):
-        if not isinstance(raw, dict):
-            errors.append(f"第 {index + 1} 条连线不是对象")
-            continue
-        source = raw.get("source")
-        target = raw.get("target")
-        if not isinstance(source, str) or source not in seen_nodes:
-            errors.append(f"第 {index + 1} 条连线的 source 不存在")
-            continue
-        if not isinstance(target, str) or target not in seen_nodes:
-            errors.append(f"第 {index + 1} 条连线的 target 不存在")
-            continue
-        if source == target:
-            errors.append(f"节点 {source} 不能连接到自己")
-            continue
-        source_port = raw.get("source_port") or raw.get("sourcePort") or ""
-        target_port = raw.get("target_port") or raw.get("targetPort") or ""
-        key = (source, target, str(source_port), str(target_port))
-        if key in seen_edges:
-            warnings.append(f"忽略重复连线：{source} → {target}")
-            continue
-        seen_edges.add(key)
-        edge_id = raw.get("id")
-        if not isinstance(edge_id, str) or not edge_id:
-            edge_id = f"e-{source}-{target}-{len(edges) + 1}"
-        edges.append(
-            {
-                "id": edge_id,
-                "source": source,
-                "target": target,
-                "source_port": str(source_port),
-                "target_port": str(target_port),
-            }
+        edge = _normalize_edge(
+            raw, index, seen_nodes, seen_edges, errors, warnings, len(edges) + 1
         )
+        if edge is not None:
+            edges.append(edge)
     return edges
 
 
@@ -283,8 +337,9 @@ def validate_template(
     return template, [], warnings
 
 
-def find_cycle(template: dict[str, Any]) -> list[str] | None:
-    """Kahn 拓扑排序；若排不完，返回一条可读的环路径。"""
+def _dependency_graph(
+    template: dict[str, Any],
+) -> tuple[list[str], dict[str, int], dict[str, list[str]]]:
     nodes = [n["id"] for n in template.get("nodes", [])]
     indeg = {node_id: 0 for node_id in nodes}
     out: dict[str, list[str]] = {node_id: [] for node_id in nodes}
@@ -294,7 +349,29 @@ def find_cycle(template: dict[str, Any]) -> list[str] | None:
         if source in indeg and target in indeg:
             indeg[target] += 1
             out[source].append(target)
+    return nodes, indeg, out
 
+
+def _cycle_path(
+    remaining: list[str], out: dict[str, list[str]], node_count: int
+) -> list[str]:
+    start = remaining[0]
+    path = [start]
+    current = start
+    for _ in range(node_count + 1):
+        candidates = [nxt for nxt in out.get(current, []) if nxt in remaining]
+        if not candidates:
+            break
+        current = candidates[0]
+        if current in path:
+            return path[path.index(current) :] + [current]
+        path.append(current)
+    return remaining + [remaining[0]]
+
+
+def find_cycle(template: dict[str, Any]) -> list[str] | None:
+    """Kahn 拓扑排序；若排不完，返回一条可读的环路径。"""
+    nodes, indeg, out = _dependency_graph(template)
     queue = deque(sorted(node_id for node_id, degree in indeg.items() if degree == 0))
     visited: list[str] = []
     while queue:
@@ -304,36 +381,15 @@ def find_cycle(template: dict[str, Any]) -> list[str] | None:
             indeg[nxt] -= 1
             if indeg[nxt] == 0:
                 queue.append(nxt)
-
     if len(visited) == len(nodes):
         return None
-
     remaining = [node_id for node_id, degree in indeg.items() if degree > 0]
-    # 从剩余节点沿出边找到回环，限制步数避免坏数据导致死循环。
-    start = remaining[0]
-    path = [start]
-    current = start
-    for _ in range(len(nodes) + 1):
-        candidates = [nxt for nxt in out.get(current, []) if nxt in remaining]
-        if not candidates:
-            break
-        current = candidates[0]
-        if current in path:
-            path = path[path.index(current) :] + [current]
-            return path
-        path.append(current)
-    return remaining + [remaining[0]]
+    return _cycle_path(remaining, out, len(nodes))
 
 
 def topological_layers(template: dict[str, Any]) -> list[list[str]]:
     """给前端自动布局使用的分层结果。"""
-    nodes = [n["id"] for n in template.get("nodes", [])]
-    indeg = {node_id: 0 for node_id in nodes}
-    out: dict[str, list[str]] = {node_id: [] for node_id in nodes}
-    for edge in template.get("edges", []):
-        if edge["source"] in indeg and edge["target"] in indeg:
-            indeg[edge["target"]] += 1
-            out[edge["source"]].append(edge["target"])
+    nodes, indeg, out = _dependency_graph(template)
     layers: list[list[str]] = []
     current = sorted(node_id for node_id, degree in indeg.items() if degree == 0)
     seen: set[str] = set()
