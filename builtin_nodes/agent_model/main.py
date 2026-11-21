@@ -27,6 +27,111 @@ def _prepare_prompt(params: dict[str, Any], inputs: dict[str, Any], batch: bool)
     return prompt if prompt.strip() else _default_input(inputs).strip()
 
 
+def _history_raw(inputs: dict[str, Any]) -> list[Any]:
+    raw = inputs.get("history")
+    if isinstance(raw, dict):
+        raw = raw.get("messages")
+    if isinstance(raw, list) and raw and isinstance(raw[0], list):
+        raw = [item for group in raw for item in group]
+    if raw is None:
+        payload = inputs.get("input")
+        if isinstance(payload, dict):
+            raw = payload.get("messages")
+    if raw is None:
+        raw = inputs.get("messages")
+    return raw if isinstance(raw, list) else []
+
+
+def _history_item(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return None
+    role = str(item.get("role") or "user")
+    content = item.get("content")
+    if isinstance(content, list):
+        content = "\n".join(
+            str(part.get("text", part)) if isinstance(part, dict) else str(part)
+            for part in content
+        )
+    if content is None:
+        return None
+    if role not in {"system", "user", "assistant", "tool"}:
+        role = "user"
+    return {"role": role, "content": str(content)}
+
+
+def _attachment_refs(inputs: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = inputs.get("files")
+    if raw is None:
+        payload = inputs.get("input")
+        if isinstance(payload, dict):
+            raw = payload.get("files") or payload.get("file")
+    if raw is None:
+        return []
+    refs = raw if isinstance(raw, list) else [raw]
+    cleaned: list[dict[str, Any]] = []
+    for ref in refs:
+        if isinstance(ref, dict) and isinstance(ref.get("file"), dict):
+            ref = ref["file"]
+        if isinstance(ref, dict):
+            cleaned.append(ref)
+    return cleaned
+
+
+def _attachment_path(
+    ref: dict[str, Any], root: Path, context: Any
+) -> Path | None:
+    raw_path = str(ref.get("path") or ref.get("absolute_path") or "").strip()
+    if not raw_path:
+        return None
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = (root / path).resolve()
+    if not path.exists() or not path.is_file():
+        context.log("", f"附件不存在：{path}", "warning")
+        return None
+    return path
+
+
+def _attachment_item(
+    ref: dict[str, Any], path: Path, context: Any
+) -> dict[str, Any] | None:
+    size = path.stat().st_size
+    if size > 25 * 1024 * 1024:
+        context.log("", f"附件过大，已跳过：{path.name}（{size} 字节）", "warning")
+        return None
+    mime = str(
+        ref.get("mime")
+        or mimetypes.guess_type(path.name)[0]
+        or "application/octet-stream"
+    )
+    is_text = bool(ref.get("is_text")) or mime.startswith("text/") or mime in {
+        "application/json",
+        "application/xml",
+        "application/javascript",
+    }
+    if mime.startswith("image/"):
+        data = base64.b64encode(path.read_bytes()).decode("ascii")
+        return {
+            "name": path.name,
+            "mime": mime,
+            "size": size,
+            "kind": "image",
+            "url": f"data:{mime};base64,{data}",
+        }
+    if is_text:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if len(text) > 200_000:
+            text = text[:200_000] + "\n…（附件文本已截断）"
+        return {
+            "name": path.name,
+            "mime": mime,
+            "size": size,
+            "kind": "text",
+            "text": text,
+        }
+    return {"name": path.name, "mime": mime, "size": size, "kind": "binary"}
+
+
 @register
 class AgentModelNode(BaseNode):
     type_name = "agent_model"
@@ -88,18 +193,22 @@ class AgentModelNode(BaseNode):
         },
     }
 
-    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+    def _resolve(self, services: dict[str, Any]):
         from backend.providers import get_provider
 
-        services = getattr(context, "services", {}) or {}
         config = services.get("config")
         secrets = services.get("secrets")
         if config is None or secrets is None:
             raise RuntimeError("模型节点缺少运行服务（config/secrets）")
-
-        provider_id = str(self.params.get("provider") or config.agent.default_provider or "deepseek")
+        provider_id = str(
+            self.params.get("provider") or config.agent.default_provider or "deepseek"
+        )
         provider = get_provider(provider_id)
-        model = resolve_model(self.params, config, provider)
+        return provider_id, resolve_model(self.params, config, provider), provider, config, secrets
+
+    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        services = getattr(context, "services", {}) or {}
+        provider_id, model, provider, config, secrets = self._resolve(services)
         batch = bool(self.params.get("batch", False))
         prompt = _prepare_prompt(self.params, inputs, batch)
         attachments = self._attachments(inputs, services, context)
@@ -112,21 +221,78 @@ class AgentModelNode(BaseNode):
         system_prompt = render_template(str(self.params.get("system_prompt") or ""), inputs)
 
         if not batch:
-            result = self._call(
+            return self._run_single(
                 provider_id,
                 model,
-                self._messages(system_prompt, user_content, history),
+                provider,
                 config,
                 secrets,
                 settings,
+                system_prompt,
+                user_content,
+                history,
+                attachment_meta,
+                context,
             )
-            return self._single(result, settings, provider, attachment_meta, context)
+        return self._run_batch(
+            provider_id,
+            model,
+            config,
+            secrets,
+            settings,
+            system_prompt,
+            attachments,
+            history,
+            inputs,
+            attachment_meta,
+            context,
+        )
 
+    def _run_single(
+        self,
+        provider_id,
+        model,
+        provider,
+        config,
+        secrets,
+        settings,
+        system_prompt,
+        user_content,
+        history,
+        attachment_meta,
+        context,
+    ) -> dict[str, Any]:
+        result = self._call(
+            provider_id,
+            model,
+            self._messages(system_prompt, user_content, history),
+            config,
+            secrets,
+            settings,
+        )
+        return self._single(result, settings, provider, attachment_meta, context)
+
+    def _run_batch(
+        self,
+        provider_id,
+        model,
+        config,
+        secrets,
+        settings,
+        system_prompt,
+        attachments,
+        history,
+        inputs,
+        attachment_meta,
+        context,
+    ) -> dict[str, Any]:
         raw_items = self._batch_items(inputs)
         results = []
         for index, item in enumerate(raw_items):
             context.check_cancelled()
-            item_prompt = render_template(str(self.params.get("prompt") or "{{item}}"), inputs, item)
+            item_prompt = render_template(
+                str(self.params.get("prompt") or "{{item}}"), inputs, item
+            )
             item_content, _ = self._user_content(item_prompt, attachments)
             result = self._call(
                 provider_id,
@@ -136,9 +302,18 @@ class AgentModelNode(BaseNode):
                 secrets,
                 settings,
             )
-            parsed = extract_json(result["text"]) if settings["response_format"] == "json" else None
+            parsed = (
+                extract_json(result["text"])
+                if settings["response_format"] == "json"
+                else None
+            )
             results.append(
-                {"index": index, "text": result["text"], "json": parsed, "usage": result["usage"]}
+                {
+                    "index": index,
+                    "text": result["text"],
+                    "json": parsed,
+                    "usage": result["usage"],
+                }
             )
             context.log("", f"批量 {index + 1}/{len(raw_items)} 完成", "debug")
         return {
@@ -211,33 +386,8 @@ class AgentModelNode(BaseNode):
 
     @staticmethod
     def _history(inputs: dict[str, Any]) -> list[dict[str, Any]]:
-        raw = inputs.get("history")
-        if isinstance(raw, dict):
-            raw = raw.get("messages")
-        if isinstance(raw, list) and raw and isinstance(raw[0], list):
-            raw = [item for group in raw for item in group]
-        if raw is None:
-            payload = inputs.get("input")
-            if isinstance(payload, dict):
-                raw = payload.get("messages")
-        if raw is None:
-            raw = inputs.get("messages")
-        if not isinstance(raw, list):
-            return []
-        history: list[dict[str, Any]] = []
-        for item in raw[-40:]:
-            if not isinstance(item, dict):
-                continue
-            role = str(item.get("role") or "user")
-            content = item.get("content")
-            if isinstance(content, list):
-                content = "\n".join(str(part.get("text", part)) if isinstance(part, dict) else str(part) for part in content)
-            if content is None:
-                continue
-            if role not in {"system", "user", "assistant", "tool"}:
-                role = "user"
-            history.append({"role": role, "content": str(content)})
-        return history
+        items = (_history_item(item) for item in _history_raw(inputs)[-40:])
+        return [item for item in items if item is not None]
 
     @staticmethod
     def _messages(
@@ -264,73 +414,20 @@ class AgentModelNode(BaseNode):
         services: dict[str, Any],
         context: Any,
     ) -> list[dict[str, Any]]:
-        raw = inputs.get("files")
-        if raw is None:
-            payload = inputs.get("input")
-            if isinstance(payload, dict):
-                raw = payload.get("files") or payload.get("file")
-        if raw is None:
+        refs = _attachment_refs(inputs)
+        if not refs:
             return []
-        refs = raw if isinstance(raw, list) else [raw]
         paths = services.get("paths")
         if paths is None:
             raise RuntimeError("模型节点读取附件需要数据目录服务")
         attachments: list[dict[str, Any]] = []
         for ref in refs:
-            if isinstance(ref, dict) and isinstance(ref.get("file"), dict):
-                ref = ref["file"]
-            if not isinstance(ref, dict):
+            path = _attachment_path(ref, paths.root, context)
+            if path is None:
                 continue
-            raw_path = str(ref.get("path") or ref.get("absolute_path") or "").strip()
-            if not raw_path:
-                continue
-            path = Path(raw_path).expanduser()
-            if not path.is_absolute():
-                path = (paths.root / path).resolve()
-            if not path.exists() or not path.is_file():
-                context.log("", f"附件不存在：{path}", "warning")
-                continue
-            size = path.stat().st_size
-            if size > 25 * 1024 * 1024:
-                context.log("", f"附件过大，已跳过：{path.name}（{size} 字节）", "warning")
-                continue
-            mime = str(ref.get("mime") or mimetypes.guess_type(path.name)[0] or "application/octet-stream")
-            is_text = bool(ref.get("is_text")) or mime.startswith("text/") or mime in {
-                "application/json", "application/xml", "application/javascript",
-            }
-            if mime.startswith("image/"):
-                data = base64.b64encode(path.read_bytes()).decode("ascii")
-                attachments.append(
-                    {
-                        "name": path.name,
-                        "mime": mime,
-                        "size": size,
-                        "kind": "image",
-                        "url": f"data:{mime};base64,{data}",
-                    }
-                )
-            elif is_text:
-                text = path.read_text(encoding="utf-8", errors="replace")
-                if len(text) > 200_000:
-                    text = text[:200_000] + "\n…（附件文本已截断）"
-                attachments.append(
-                    {
-                        "name": path.name,
-                        "mime": mime,
-                        "size": size,
-                        "kind": "text",
-                        "text": text,
-                    }
-                )
-            else:
-                attachments.append(
-                    {
-                        "name": path.name,
-                        "mime": mime,
-                        "size": size,
-                        "kind": "binary",
-                    }
-                )
+            item = _attachment_item(ref, path, context)
+            if item is not None:
+                attachments.append(item)
         return attachments
 
     @staticmethod
