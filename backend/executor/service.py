@@ -39,8 +39,15 @@ class RunService:
         self._runs: dict[str, WorkflowRunState] = {}
 
     async def start(
-        self, template: dict[str, Any], variables: dict[str, Any] | None = None
+        self,
+        template: dict[str, Any],
+        variables: dict[str, Any] | None = None,
+        target_node: str | None = None,
     ) -> WorkflowRunState:
+        if target_node:
+            from ..schema import filter_to_node
+
+            template = filter_to_node(template, target_node)
         run_id = new_id("run-")
         template_id = str(template.get("id") or "inline")
         name = str(template.get("name") or template_id)

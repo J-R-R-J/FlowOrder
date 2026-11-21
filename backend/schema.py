@@ -369,6 +369,60 @@ def _cycle_path(
     return remaining + [remaining[0]]
 
 
+def _parent_map(template: dict[str, Any]) -> tuple[set[str], dict[str, list[str]]]:
+    ids = {str(node.get("id")) for node in template.get("nodes", [])}
+    parents: dict[str, list[str]] = {item: [] for item in ids}
+    for edge in template.get("edges", []):
+        source = str(edge.get("source") or "")
+        target = str(edge.get("target") or "")
+        if source in parents and target in parents:
+            parents[target].append(source)
+    return ids, parents
+
+
+def _walk_parents(target: str, parents: dict[str, list[str]]) -> set[str]:
+    keep = {target}
+    stack = [target]
+    while stack:
+        current = stack.pop()
+        for parent in parents.get(current, []):
+            if parent not in keep:
+                keep.add(parent)
+                stack.append(parent)
+    return keep
+
+
+def ancestors(template: dict[str, Any], node_id: str) -> set[str]:
+    """返回目标节点及其所有上游节点 id。"""
+    ids, parents = _parent_map(template)
+    target = str(node_id or "")
+    if target not in ids:
+        raise ValueError(f"节点不存在：{node_id}")
+    return _walk_parents(target, parents)
+
+
+def filter_to_node(template: dict[str, Any], node_id: str) -> dict[str, Any]:
+    """只保留目标节点及其上游，用于局部执行。"""
+    keep = ancestors(template, node_id)
+    filtered = copy.deepcopy(template)
+    filtered["nodes"] = [
+        node for node in filtered.get("nodes", []) if str(node.get("id")) in keep
+    ]
+    filtered["edges"] = [
+        edge
+        for edge in filtered.get("edges", [])
+        if str(edge.get("source")) in keep and str(edge.get("target")) in keep
+    ]
+    if "groups" in filtered:
+        groups = []
+        for group in filtered.get("groups", []):
+            members = [item for item in group.get("node_ids", []) if item in keep]
+            if members:
+                groups.append({**group, "node_ids": members})
+        filtered["groups"] = groups
+    return filtered
+
+
 def find_cycle(template: dict[str, Any]) -> list[str] | None:
     """Kahn 拓扑排序；若排不完，返回一条可读的环路径。"""
     nodes, indeg, out = _dependency_graph(template)

@@ -721,6 +721,13 @@ export class Panels {
           ),
       ),
     );
+    if (this.options.onRunToNode) {
+      options.appendChild(
+        button('仅运行到此节点', 'btn small subtle', () =>
+          this.options.onRunToNode(node.id),
+        ),
+      );
+    }
     fragment.appendChild(options);
 
     const paramsSection = el('div', 'inspector-section');

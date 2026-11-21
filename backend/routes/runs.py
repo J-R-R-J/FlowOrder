@@ -18,6 +18,7 @@ class RunRequest(BaseModel):
     template_id: str | None = None
     template: dict[str, Any] | None = None
     variables: dict[str, Any] | None = None
+    target_node: str | None = None
 
 
 def _prepare(ctx: AppContext, request: RunRequest) -> dict[str, Any]:
@@ -51,7 +52,9 @@ def build_router(ctx: AppContext) -> APIRouter:
     @router.post("/api/runs")
     async def create_run(request: RunRequest) -> dict:
         template = _prepare(ctx, request)
-        state = await ctx.run_service.start(template, request.variables)
+        state = await ctx.run_service.start(
+            template, request.variables, target_node=request.target_node
+        )
         return {"run_id": state.run_id, "run": state.public()}
 
     @router.post("/api/templates/{template_id}/run")
@@ -62,9 +65,16 @@ def build_router(ctx: AppContext) -> APIRouter:
         variables = payload.get("variables") if "variables" in payload else payload
         if not isinstance(variables, dict):
             variables = {}
-        request = RunRequest(template_id=template_id, variables=variables)
+        target = payload.get("target_node")
+        request = RunRequest(
+            template_id=template_id,
+            variables=variables,
+            target_node=str(target) if target else None,
+        )
         template = _prepare(ctx, request)
-        state = await ctx.run_service.start(template, variables)
+        state = await ctx.run_service.start(
+            template, variables, target_node=request.target_node
+        )
         return {"run_id": state.run_id, "run": state.public()}
 
     @router.get("/api/runs")

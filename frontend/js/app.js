@@ -45,6 +45,7 @@ async function boot() {
     onActivateRun: loadRunDetail,
     onRefreshRuns: refreshRuns,
     onRerun: runCurrent,
+    onRunToNode: (id) => runCurrent(id),
     onOpenSettings: openSettings,
     onPanelResize: () => canvas.fitView(),
   });
@@ -629,7 +630,7 @@ function addNodeAtCenter(type) {
 // ------------------------------------------------------------------
 // 运行
 // ------------------------------------------------------------------
-async function runCurrent() {
+async function runCurrent(targetNode = null) {
   const template = store.toTemplate();
   if (!template.nodes.length) {
     notify('流程还没有节点，先从左侧拖入一个吧', 'warning');
@@ -641,13 +642,13 @@ async function runCurrent() {
     return;
   }
   try {
-    const response = await api.run({ template });
+    const response = await api.run({ template, target_node: targetNode || undefined });
     store.startRun(response);
     store.setRightTab('run');
     store.setUi({ logCollapsed: false, logRun: '', autoscroll: true });
     panels.renderRunPanel();
     panels.renderLogs();
-    notify('已开始运行', 'info');
+    notify(targetNode ? '已开始运行到此节点' : '已开始运行', 'info');
     updateRunButtons();
   } catch (error) {
     notify(error.message || '运行失败', 'error');
