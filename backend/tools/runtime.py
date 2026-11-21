@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Callable
 
 from ..audit import record
@@ -17,6 +18,7 @@ from .policy import ToolDenied, ToolPolicy
 from .write import edit_file, write_file
 
 SubagentHandler = Callable[[str, str], dict[str, Any]]
+WorkflowHandler = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 def _schema(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {
@@ -107,6 +109,17 @@ _SPECS: dict[str, dict[str, Any]] = {
             ["task"],
         ),
     },
+    "workflow": {
+        "risk": "high",
+        "description": "运行宿主授权的已保存子流程",
+        "parameters": _schema(
+            {
+                "template_id": {"type": "string"},
+                "variables": {"type": "object"},
+            },
+            ["template_id"],
+        ),
+    },
 }
 
 
@@ -118,11 +131,13 @@ class ToolRuntime:
         *,
         paths: AppPaths | None = None,
         subagent: SubagentHandler | None = None,
+        workflow: WorkflowHandler | None = None,
     ) -> None:
         self.policy = policy
         self.approval = approval
         self.paths = paths
         self.subagent = subagent
+        self.workflow = workflow
 
     def catalog(self) -> list[dict[str, Any]]:
         return [
@@ -130,6 +145,7 @@ class ToolRuntime:
             for name, spec in _SPECS.items()
             if name in self.policy.allowed
             and (name != "subagent" or self.subagent is not None)
+            and (name != "workflow" or self.workflow is not None)
         ]
 
     def call(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -160,7 +176,7 @@ class ToolRuntime:
         if name == "subagent":
             return self._run_subagent(args)
         if name == "workflow":
-            raise ToolDenied("workflow 工具尚未开放")
+            return self._run_workflow(args)
         raise ToolDenied(f"未知工具：{name}")
 
     def _dispatch_read(self, name: str, args: dict[str, Any]) -> Any:
@@ -222,6 +238,21 @@ class ToolRuntime:
             raise ToolDenied("子 Agent 任务长度必须在 1..8000 字符之间")
         return self.subagent(task, template)
 
+    def _run_workflow(self, args: dict[str, Any]) -> dict[str, Any]:
+        if self.workflow is None:
+            raise ToolDenied("workflow 服务不可用")
+        template_id = str(args.get("template_id") or "").strip()
+        if not 1 <= len(template_id) <= 120:
+            raise ToolDenied("子流程 ID 长度必须在 1..120 字符之间")
+        variables = args.get("variables")
+        if variables is None:
+            variables = {}
+        if not isinstance(variables, dict):
+            raise ToolDenied("子流程变量必须是 JSON 对象")
+        if len(json.dumps(variables, ensure_ascii=False)) > 50_000:
+            raise ToolDenied("子流程变量超过 50000 字符上限")
+        return self.workflow(template_id, variables)
+
     @staticmethod
     def _detail(name: str, result: Any) -> dict[str, Any]:
         if not isinstance(result, dict):
@@ -234,6 +265,10 @@ class ToolRuntime:
             return {"count": result.get("count")}
         if name == "run_command":
             return {"exit_code": result.get("exit_code")}
+        return ToolRuntime._agent_detail(name, result)
+
+    @staticmethod
+    def _agent_detail(name: str, result: dict[str, Any]) -> dict[str, Any]:
         if name == "skill":
             return {"name": result.get("name"), "bytes": result.get("bytes")}
         if name == "subagent":
@@ -241,6 +276,11 @@ class ToolRuntime:
                 "template": result.get("template"),
                 "usage": result.get("usage"),
                 "chars": len(str(result.get("text") or "")),
+            }
+        if name == "workflow":
+            return {
+                "template_id": result.get("template_id"),
+                "status": result.get("status"),
             }
         return {}
 

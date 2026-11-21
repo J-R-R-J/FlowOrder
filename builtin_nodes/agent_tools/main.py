@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,7 @@ def _build_runtime(
     services: dict[str, Any],
     *,
     subagent: Any = None,
+    workflow: Any = None,
 ) -> tuple[ToolRuntime, ApprovalGate]:
     workspace = _workspace_root(paths, str(params.get("workspace") or ""))
     allowed = set(parse_json(params.get("tools"), ["read_file", "glob", "grep"]) or [])
@@ -57,7 +59,9 @@ def _build_runtime(
         allowed_commands=frozenset(str(item) for item in commands if isinstance(item, str)),
     )
     gate = services.get("approvals") or ApprovalGate()
-    return ToolRuntime(policy, gate, paths=paths, subagent=subagent), gate
+    return ToolRuntime(
+        policy, gate, paths=paths, subagent=subagent, workflow=workflow
+    ), gate
 
 
 def _initial_messages(
@@ -116,6 +120,86 @@ def _call_parts(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return name, arguments
 
 
+class _QuietBroadcaster:
+    async def broadcast(self, _payload: dict[str, Any]) -> None:
+        return None
+
+    def broadcast_threadsafe(self, _payload: dict[str, Any]) -> None:
+        return None
+
+
+_DEPTH = threading.local()
+
+
+def _execute_subflow(
+    services: dict[str, Any],
+    template_id: str,
+    variables: dict[str, Any],
+    timeout: float,
+) -> dict[str, Any]:
+    run_service = services.get("run_service")
+    templates = services.get("templates")
+    if run_service is None or templates is None:
+        raise RuntimeError("workflow 工具缺少运行服务")
+    depth = int(getattr(_DEPTH, "value", 0))
+    if depth >= 2:
+        raise ValueError("子流程嵌套超过 2 层")
+    template = templates.get(template_id)
+    if not isinstance(template, dict):
+        raise ValueError(f"子流程不存在：{template_id}")
+    from backend.executor.engine import WorkflowExecutor
+    from backend.executor.state import WorkflowRunState
+    from backend.util import new_id
+
+    state = WorkflowRunState(
+        run_id=new_id("sub-"),
+        template_id=template_id,
+        template_name=f"子流程 {template_id}",
+        variables=dict(variables),
+    )
+    state.node_states = {
+        str(node.get("id")): "queued" for node in template.get("nodes", [])
+    }
+    parent = run_service.executor
+    executor = WorkflowExecutor(
+        parent.registry,
+        parent.config,
+        _QuietBroadcaster(),
+        parent.services,
+        resolver=parent.resolve,
+    )
+    timer = threading.Timer(max(1.0, timeout), state.cancel_event.set)
+    timer.daemon = True
+    timer.start()
+    _DEPTH.value = depth + 1
+    try:
+        executor.execute(template, state)
+    finally:
+        timer.cancel()
+        _DEPTH.value = depth
+    return {
+        "template_id": template_id,
+        "status": state.status,
+        "result": state.result,
+        "node_states": dict(state.node_states),
+        "error": state.error,
+    }
+
+
+def _workflow_handler(services: dict[str, Any], params: dict[str, Any]):
+    """构造 workflow 工具处理器；只接受节点参数里显式列出的模板。"""
+    allowed = parse_json(params.get("workflows"), []) or []
+    allowed_ids = {str(item) for item in allowed if isinstance(item, str) and item}
+    timeout = max(1.0, float(params.get("workflow_timeout") or 60))
+
+    def run(template_id: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if template_id not in allowed_ids:
+            raise ValueError(f"子流程未授权：{template_id}")
+        return _execute_subflow(services, template_id, variables, timeout)
+
+    return run
+
+
 @register
 class AgentToolsNode(BaseNode):
     type_name = "agent_tools"
@@ -150,6 +234,17 @@ class AgentToolsNode(BaseNode):
                 "title": "允许的命令绝对路径（JSON 数组）",
                 "format": "textarea",
                 "default": "[]",
+            },
+            "workflows": {
+                "type": "string",
+                "title": "允许的子流程模板 ID（JSON 数组）",
+                "format": "textarea",
+                "default": "[]",
+            },
+            "workflow_timeout": {
+                "type": "number",
+                "title": "子流程超时（秒）",
+                "default": 60,
             },
             "max_steps": {"type": "integer", "title": "最大步数", "default": 6},
             "native_tools": {
@@ -280,7 +375,11 @@ class AgentToolsNode(BaseNode):
             }
 
         runtime, gate = _build_runtime(
-            self.params, paths, services, subagent=_subagent
+            self.params,
+            paths,
+            services,
+            subagent=_subagent,
+            workflow=_workflow_handler(services, self.params),
         )
         messages = _initial_messages(self.params, inputs, runtime)
         native = bool(self.params.get("native_tools", True))

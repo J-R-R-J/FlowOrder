@@ -19,6 +19,8 @@
 | --- | --- | --- |
 | tools | `["read_file","glob","grep"]` | 允许的工具；`write_file/edit_file/run_command/subagent/skill` 需显式加入 |
 | commands | `[]` | 允许执行的绝对路径命令列表；仍须一次性审批 |
+| workflows | `[]` | 允许运行的已保存子流程模板 ID；未列出的 ID 一律拒绝 |
+| workflow_timeout | 60 | 子流程超时（秒），超时后取消整个子流程 |
 | workspace | `agent_workspace` | 工作区，必须位于 FlowOrder 数据目录内 |
 | max_steps | 6 | 1–20 轮 |
 | max_total_tokens | 20000 | 父 + 子 Agent 的 Token 预算 |

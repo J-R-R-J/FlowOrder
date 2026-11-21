@@ -125,6 +125,7 @@ def _build_context(config, paths, version: str):
         services=services,
         resolver=loader.resolve,
     )
+    services["run_service"] = service
     trigger_service = TriggerService(
         paths=paths,
         config=config,
