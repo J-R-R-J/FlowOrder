@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -163,40 +164,25 @@ class AgentToolsNode(BaseNode):
         },
     }
 
-    def _handle_native_calls(
+    def _approval_for(
         self,
-        native_calls: list[dict[str, Any]],
-        runtime: ToolRuntime,
+        tool_name: str,
+        arguments: dict[str, Any],
         gate: ApprovalGate,
         context: Any,
-        messages: list[dict[str, Any]],
-        transcript: list[dict[str, Any]],
-        step: int,
-    ) -> dict[str, Any] | None:
-        messages.append({"role": "assistant", "content": "", "tool_calls": native_calls})
-        for call in native_calls:
-            tool_name, arguments = _call_parts(call)
-            outcome, approval = self._call_tool(
-                tool_name, arguments, runtime, gate, context, transcript, step
-            )
-            if approval is not None:
-                return {
-                    "text": "命令执行需要人工审批",
-                    "status": "awaiting_approval",
-                    "steps": step,
-                    "transcript": transcript,
-                    "approval": approval,
-                    "usage": {},
-                }
-            self._native_tokens += getattr(self, "_sub_tokens", 0)
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.get("id") or tool_name,
-                    "content": _tool_feedback(outcome or {}),
-                }
-            )
-        return None
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        approved = str(self.params.get("approval_id") or "").strip()
+        if tool_name == "run_command" and approved and not arguments.get("approval_id"):
+            arguments = {**arguments, "approval_id": approved}
+        if tool_name != "run_command" or arguments.get("approval_id"):
+            return arguments, None
+        request = gate.request(
+            "run_command",
+            f"Agent 请求执行命令：{arguments.get('executable', '')}",
+            arguments,
+        )
+        context.log("", f"Agent 请求命令审批：{request.id}", "warning")
+        return arguments, request.public()
 
     def _call_tool(
         self,
@@ -210,17 +196,9 @@ class AgentToolsNode(BaseNode):
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """执行一次工具调用；需要审批时返回 (None, 审批信息)。"""
         self._sub_tokens = 0
-        approved = str(self.params.get("approval_id") or "").strip()
-        if tool_name == "run_command" and approved and not arguments.get("approval_id"):
-            arguments = {**arguments, "approval_id": approved}
-        if tool_name == "run_command" and not arguments.get("approval_id"):
-            request = gate.request(
-                "run_command",
-                f"Agent 请求执行命令：{arguments.get('executable', '')}",
-                arguments,
-            )
-            context.log("", f"Agent 请求命令审批：{request.id}", "warning")
-            return None, request.public()
+        arguments, approval = self._approval_for(tool_name, arguments, gate, context)
+        if approval is not None:
+            return None, approval
         outcome = runtime.call(tool_name, arguments)
         if tool_name == "subagent" and outcome.get("ok"):
             sub_usage = (outcome.get("result") or {}).get("usage") or {}
@@ -240,17 +218,32 @@ class AgentToolsNode(BaseNode):
         )
         return outcome, None
 
-    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
-        from backend.providers import chat, get_provider
-
-        services = getattr(context, "services", {}) or {}
+    @staticmethod
+    def _require_services(
+        services: dict[str, Any],
+    ) -> tuple[Any, Any, Any]:
         config = services.get("config")
         secrets = services.get("secrets")
         paths = services.get("paths")
         if config is None or secrets is None or paths is None:
             raise RuntimeError("Agent 工具节点缺少运行服务")
+        return config, secrets, paths
 
-        provider_id = str(self.params.get("provider") or config.agent.default_provider or "deepseek")
+    @staticmethod
+    def _tool_specs(runtime: ToolRuntime) -> list[dict[str, Any]] | None:
+        if not runtime.catalog():
+            return None
+        return _native_tools(runtime)
+
+    def _chat_config(
+        self, inputs: dict[str, Any], services: dict[str, Any]
+    ) -> tuple["_ChatConfig", "_AgentState", int]:
+        from backend.providers import chat, get_provider
+
+        config, secrets, paths = self._require_services(services)
+        provider_id = str(
+            self.params.get("provider") or config.agent.default_provider or "deepseek"
+        )
         provider = get_provider(provider_id)
         model = resolve_model(self.params, config, provider)
 
@@ -283,120 +276,244 @@ class AgentToolsNode(BaseNode):
         runtime, gate = _build_runtime(
             self.params, paths, services, subagent=_subagent
         )
-
         messages = _initial_messages(self.params, inputs, runtime)
-        max_steps = max(1, min(int(self.params.get("max_steps") or 6), 20))
-        budget = max(1000, int(self.params.get("max_total_tokens") or 20000))
-        total_tokens = 0
-        transcript: list[dict[str, Any]] = []
         native = bool(self.params.get("native_tools", True))
-        tools = _native_tools(runtime) if native and runtime.catalog() else None
+        tools = self._tool_specs(runtime) if native else None
+        cfg = _ChatConfig(
+            provider_id=provider_id,
+            model=model,
+            config=config,
+            secrets=secrets,
+            temperature=max(0.0, min(2.0, float(self.params.get("temperature", 0.2)))),
+            max_tokens=max(1, min(65536, int(self.params.get("max_tokens") or 1024))),
+            timeout=float(self.params.get("timeout") or 60),
+            tools=tools,
+            native=native,
+        )
+        state = _AgentState(runtime=runtime, gate=gate, messages=messages)
+        max_steps = max(1, min(int(self.params.get("max_steps") or 6), 20))
+        state.budget = max(1000, int(self.params.get("max_total_tokens") or 20000))
+        return cfg, state, max_steps
 
-        for step in range(1, max_steps + 1):
-            context.check_cancelled()
-            result = chat(
-                provider_id=provider_id,
-                model=model,
-                messages=messages,
-                config=config,
-                store=secrets,
-                temperature=max(0.0, min(2.0, float(self.params.get("temperature", 0.2)))),
-                max_tokens=max(1, min(65536, int(self.params.get("max_tokens") or 1024))),
-                reasoning_effort="auto",
-                response_format="text" if tools else "json",
-                tools=tools,
-                timeout=float(self.params.get("timeout") or 60),
-            )
-            usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
-            total_tokens += int(usage.get("total_tokens") or 0)
-            if total_tokens > budget:
-                context.log("", f"Agent 超过 Token 预算 {budget}", "warning")
-                return {
-                    "text": "Token 预算已用尽",
-                    "status": "budget_exceeded",
-                    "steps": step,
-                    "transcript": transcript,
-                    "usage": {"total_tokens": total_tokens},
-                }
+    @staticmethod
+    def _final(
+        state: "_AgentState", text: str, step: int, status: str = "success"
+    ) -> dict[str, Any]:
+        return {
+            "text": text,
+            "status": status,
+            "steps": step,
+            "transcript": state.transcript,
+            "usage": {"total_tokens": state.total_tokens},
+        }
 
-            native_calls = result.get("tool_calls") or []
-            if native_calls:
-                self._native_tokens = 0
-                blocked = self._handle_native_calls(
-                    native_calls, runtime, gate, context, messages, transcript, step
-                )
-                if blocked is not None:
-                    blocked["usage"] = {
-                        "total_tokens": total_tokens + self._native_tokens
-                    }
-                    return blocked
-                total_tokens += self._native_tokens
-                continue
+    @staticmethod
+    def _awaiting(
+        state: "_AgentState", approval: dict[str, Any], step: int
+    ) -> dict[str, Any]:
+        return {
+            "text": "命令执行需要人工审批",
+            "status": "awaiting_approval",
+            "steps": step,
+            "transcript": state.transcript,
+            "approval": approval,
+            "usage": {"total_tokens": state.total_tokens},
+        }
 
-            if native:
-                native_text = str(result.get("text") or "").strip()
-                if not native_text:
-                    raise RuntimeError("Agent 返回空内容")
-                native_parsed = extract_json(native_text)
-                action = (
-                    str(native_parsed.get("action") or "").lower()
-                    if isinstance(native_parsed, dict)
-                    else ""
-                )
-                if action == "final":
-                    native_text = str(native_parsed.get("text") or native_text).strip()
-                if action != "tool":
-                    context.log(
-                        "", f"Agent 完成（{step} 步，{total_tokens} tokens）", "info"
-                    )
-                    return {
-                        "text": native_text,
-                        "status": "success",
-                        "steps": step,
-                        "transcript": transcript,
-                        "usage": {"total_tokens": total_tokens},
-                    }
+    def _ask(
+        self,
+        cfg: "_ChatConfig",
+        state: "_AgentState",
+        step: int,
+        context: Any,
+    ) -> dict[str, Any]:
+        from backend.providers import chat
 
-            parsed = extract_json(result["text"])
-            if not isinstance(parsed, dict):
-                raise RuntimeError("Agent 返回的不是 JSON 对象")
-            action = str(parsed.get("action") or "").lower()
-            if action != "tool":
-                final_text = str(parsed.get("text") or result["text"]).strip()
-                context.log("", f"Agent 完成（{step} 步，{total_tokens} tokens）", "info")
-                return {
-                    "text": final_text,
-                    "status": "success",
-                    "steps": step,
-                    "transcript": transcript,
-                    "usage": {"total_tokens": total_tokens},
-                }
+        result = chat(
+            provider_id=cfg.provider_id,
+            model=cfg.model,
+            messages=state.messages,
+            config=cfg.config,
+            store=cfg.secrets,
+            temperature=cfg.temperature,
+            max_tokens=cfg.max_tokens,
+            reasoning_effort="auto",
+            response_format="text" if cfg.tools else "json",
+            tools=cfg.tools,
+            timeout=cfg.timeout,
+        )
+        usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+        state.total_tokens += int(usage.get("total_tokens") or 0)
+        if state.total_tokens <= state.budget:
+            return result
+        context.log("", f"Agent 超过 Token 预算 {state.budget}", "warning")
+        return self._final(state, "Token 预算已用尽", step, "budget_exceeded")
 
-            tool_name = str(parsed.get("tool") or "").strip()
-            arguments = parsed.get("arguments")
-            if not isinstance(arguments, dict):
-                arguments = {}
+    def _native_turn(
+        self,
+        cfg: "_ChatConfig",
+        state: "_AgentState",
+        result: dict[str, Any],
+        step: int,
+        context: Any,
+    ) -> dict[str, Any] | None:
+        calls = result.get("tool_calls") or []
+        state.messages.append(
+            {
+                "role": "assistant",
+                "content": result.get("text") or "",
+                "tool_calls": calls,
+            }
+        )
+        for call in calls:
+            tool_name, arguments = _call_parts(call)
             outcome, approval = self._call_tool(
-                tool_name, arguments, runtime, gate, context, transcript, step
+                tool_name,
+                arguments,
+                state.runtime,
+                state.gate,
+                context,
+                state.transcript,
+                step,
             )
             if approval is not None:
-                return {
-                    "text": "命令执行需要人工审批",
-                    "status": "awaiting_approval",
-                    "steps": step,
-                    "transcript": transcript,
-                    "approval": approval,
-                    "usage": {"total_tokens": total_tokens},
+                return self._awaiting(state, approval, step)
+            state.total_tokens += getattr(self, "_sub_tokens", 0)
+            state.messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.get("id") or tool_name,
+                    "content": _tool_feedback(outcome or {}),
                 }
-            total_tokens += getattr(self, "_sub_tokens", 0)
-            self._sub_tokens = 0
-            messages.append({"role": "assistant", "content": result["text"]})
-            messages.append({"role": "user", "content": "工具结果：" + _tool_feedback(outcome or {})})
+            )
+        return None
 
+    @staticmethod
+    def _native_text(
+        state: "_AgentState",
+        result: dict[str, Any],
+        step: int,
+        context: Any,
+    ) -> dict[str, Any] | None:
+        text = str(result.get("text") or "").strip()
+        if not text:
+            raise RuntimeError("Agent 返回空内容")
+        parsed = extract_json(text)
+        action = (
+            str(parsed.get("action") or "").lower()
+            if isinstance(parsed, dict)
+            else ""
+        )
+        if action == "tool":
+            return None
+        if action == "final":
+            text = str(parsed.get("text") or text).strip()
+        context.log("", f"Agent 完成（{step} 步，{state.total_tokens} tokens）", "info")
+        return AgentToolsNode._final(state, text, step)
+
+    def _json_tool(
+        self,
+        parsed: dict[str, Any],
+        result: dict[str, Any],
+        state: "_AgentState",
+        step: int,
+        context: Any,
+    ) -> dict[str, Any] | None:
+        arguments = parsed.get("arguments")
+        if not isinstance(arguments, dict):
+            arguments = {}
+        outcome, approval = self._call_tool(
+            str(parsed.get("tool") or "").strip(),
+            arguments,
+            state.runtime,
+            state.gate,
+            context,
+            state.transcript,
+            step,
+        )
+        if approval is not None:
+            return self._awaiting(state, approval, step)
+        state.total_tokens += getattr(self, "_sub_tokens", 0)
+        state.messages.append({"role": "assistant", "content": result.get("text") or ""})
+        state.messages.append(
+            {"role": "user", "content": "工具结果：" + _tool_feedback(outcome or {})}
+        )
+        return None
+
+    def _json_turn(
+        self,
+        state: "_AgentState",
+        result: dict[str, Any],
+        step: int,
+        context: Any,
+    ) -> dict[str, Any] | None:
+        parsed = extract_json(result.get("text") or "")
+        if not isinstance(parsed, dict):
+            raise RuntimeError("Agent 返回的不是 JSON 对象")
+        if str(parsed.get("action") or "").lower() != "tool":
+            text = str(parsed.get("text") or result.get("text") or "").strip()
+            context.log(
+                "", f"Agent 完成（{step} 步，{state.total_tokens} tokens）", "info"
+            )
+            return self._final(state, text, step)
+        return self._json_tool(parsed, result, state, step, context)
+
+    def _run_loop(
+        self,
+        cfg: "_ChatConfig",
+        state: "_AgentState",
+        max_steps: int,
+        context: Any,
+    ) -> dict[str, Any]:
+        for step in range(1, max_steps + 1):
+            context.check_cancelled()
+            result = self._ask(cfg, state, step, context)
+            if result.get("status"):
+                return result
+            if result.get("tool_calls"):
+                blocked = self._native_turn(cfg, state, result, step, context)
+                if blocked is not None:
+                    return blocked
+                continue
+            if cfg.native:
+                final = self._native_text(state, result, step, context)
+                if final is not None:
+                    return final
+            final = self._json_turn(state, result, step, context)
+            if final is not None:
+                return final
         return {
             "text": "达到最大步数仍未完成",
             "status": "max_steps",
             "steps": max_steps,
-            "transcript": transcript,
-            "usage": {"total_tokens": total_tokens},
+            "transcript": state.transcript,
+            "usage": {"total_tokens": state.total_tokens},
         }
+
+    def run(self, inputs: dict[str, Any], context: Any) -> dict[str, Any]:
+        services = getattr(context, "services", {}) or {}
+        cfg, state, max_steps = self._chat_config(inputs, services)
+        return self._run_loop(cfg, state, max_steps, context)
+
+
+@dataclass
+class _ChatConfig:
+    provider_id: str
+    model: str
+    config: Any
+    secrets: Any
+    temperature: float
+    max_tokens: int
+    timeout: float
+    tools: list[dict[str, Any]] | None
+    native: bool
+
+
+@dataclass
+class _AgentState:
+    runtime: ToolRuntime
+    gate: ApprovalGate
+    messages: list[dict[str, Any]]
+    transcript: list[dict[str, Any]] = field(default_factory=list)
+    total_tokens: int = 0
+    budget: int = 20000
