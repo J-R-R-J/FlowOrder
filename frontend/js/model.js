@@ -586,6 +586,24 @@ export function normalizeTemplate(raw) {
       target_port: targetPort,
     });
   });
+  const normalizedGroups = [];
+  const usedGroups = new Set();
+  const groups = Array.isArray(source.groups) ? source.groups : [];
+  groups.forEach((group, index) => {
+    if (!group || typeof group !== 'object' || Array.isArray(group)) return;
+    let id = String(group.id || `g${index + 1}`);
+    while (usedGroups.has(id)) id = `${id}_${index}`;
+    usedGroups.add(id);
+    const members = Array.isArray(group.node_ids)
+      ? [...new Set(group.node_ids.filter((item) => typeof item === 'string' && used.has(item)))]
+      : [];
+    if (!members.length) return;
+    normalizedGroups.push({
+      id,
+      title: String(group.title || '分组').slice(0, 80) || '分组',
+      node_ids: members,
+    });
+  });
   return {
     schemaVersion: String(source.schemaVersion || '1.0.0'),
     id: source.id ? String(source.id) : null,
@@ -594,6 +612,7 @@ export function normalizeTemplate(raw) {
     variables: source.variables && typeof source.variables === 'object' && !Array.isArray(source.variables) ? clone(source.variables) : {},
     nodes: normalizedNodes,
     edges: normalizedEdges,
+    groups: normalizedGroups,
   };
 }
 

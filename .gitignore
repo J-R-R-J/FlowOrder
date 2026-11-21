@@ -20,3 +20,5 @@ lcov.info
 .metrics/
 .quality/
 .vs/
+
+.mutate4py/

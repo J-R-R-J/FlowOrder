@@ -436,6 +436,11 @@ function bindKeyboard() {
       }
       return;
     }
+    if (modifier && event.key.toLowerCase() === 'g') {
+      event.preventDefault();
+      canvas.createGroupFromSelection();
+      return;
+    }
     if (modifier && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       if (event.shiftKey) store.redo();
@@ -462,6 +467,9 @@ function bindKeyboard() {
       } else if (store.state.selection.edgeId) {
         event.preventDefault();
         store.deleteEdge(store.state.selection.edgeId);
+      } else if (store.state.selection.groupId) {
+        event.preventDefault();
+        store.deleteGroup(store.state.selection.groupId);
       }
       return;
     }

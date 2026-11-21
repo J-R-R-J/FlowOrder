@@ -49,6 +49,7 @@ export class Canvas {
     this.minimapCanvas = document.getElementById('minimap-canvas');
     this.nodeEls = new Map();
     this.edgeEls = new Map();
+    this.groupEls = new Map();
     this.drag = null;
     this.pan = null;
     this.connection = null;
@@ -87,10 +88,17 @@ export class Canvas {
   // 渲染
   // ------------------------------------------------------------------
   renderGraph() {
-    const { nodes, edges } = this.store.state;
+    const { nodes, edges, groups } = this.store.state;
     this.nodeEls.clear();
     this.edgeEls.clear();
+    this.groupEls.clear();
     const nodeFragment = document.createDocumentFragment();
+    for (const group of groups || []) {
+      const element = this.createGroupElement(group);
+      if (!element) continue;
+      this.groupEls.set(group.id, element);
+      nodeFragment.appendChild(element);
+    }
     for (const node of nodes) {
       const element = this.createNodeElement(node);
       this.nodeEls.set(node.id, element);
@@ -111,6 +119,138 @@ export class Canvas {
     this.renderRun();
     this.updateStatus();
     this.drawMinimap();
+  }
+
+  // ------------------------------------------------------------------
+  // 分组容器
+  // ------------------------------------------------------------------
+  groupLayout(group) {
+    const members = group.node_ids
+      .map((id) => this.store.nodeById(id))
+      .filter(Boolean);
+    if (!members.length) return null;
+    const pad = 26;
+    const head = 30;
+    const minX = Math.min(...members.map((node) => node.x)) - pad;
+    const minY = Math.min(...members.map((node) => node.y)) - pad - head;
+    const maxX = Math.max(
+      ...members.map((node) => node.x + NODE_W + pad),
+    );
+    const maxY = Math.max(
+      ...members.map(
+        (node) => node.y + nodeHeight(this.store.manifestFor(node.type), node) + pad,
+      ),
+    );
+    return {
+      left: minX,
+      top: minY,
+      width: Math.max(180, maxX - minX),
+      height: Math.max(90, maxY - minY),
+      members,
+    };
+  }
+
+  createGroupElement(group) {
+    const layout = this.groupLayout(group);
+    if (!layout) return null;
+    const element = makeElement('div', 'node-group');
+    element.dataset.id = group.id;
+    this.positionGroupElement(element, group);
+    const head = makeElement('div', 'group-head');
+    const title = makeElement('div', 'group-title', group.title || '分组');
+    const count = makeElement('span', 'group-count', `${layout.members.length}`);
+    const remove = makeElement('button', 'group-remove', '×');
+    remove.type = 'button';
+    remove.title = '删除分组（保留节点）';
+    remove.setAttribute('aria-label', remove.title);
+    remove.addEventListener('pointerdown', (event) => event.stopPropagation());
+    remove.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.store.deleteGroup(group.id);
+    });
+    head.append(title, count, remove);
+    title.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      this.renameGroupInline(title, group);
+    });
+    element.appendChild(head);
+    return element;
+  }
+
+  positionGroupElement(element, group) {
+    const layout = this.groupLayout(group);
+    if (!layout) return;
+    element.style.left = `${layout.left}px`;
+    element.style.top = `${layout.top}px`;
+    element.style.width = `${layout.width}px`;
+    element.style.height = `${layout.height}px`;
+  }
+
+  onGroupPointerDown(event, group, element) {
+    if (event.button !== 0) return;
+    if (event.target.closest('.group-remove')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.store.selectGroup(group.id);
+    const nodes = group.node_ids
+      .map((id) => this.store.nodeById(id))
+      .filter(Boolean)
+      .map((node) => ({ id: node.id, x: node.x, y: node.y }));
+    if (!nodes.length) return;
+    this.drag = {
+      groupId: group.id,
+      groupElement: element,
+      nodes,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      moved: false,
+      history: false,
+    };
+  }
+
+  renameGroupInline(title, group) {
+    const input = document.createElement('input');
+    input.className = 'group-title-input';
+    input.value = group.title || '';
+    input.setAttribute('aria-label', '分组名称');
+    title.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const value = input.value.trim();
+      input.replaceWith(title);
+      if (commit && value) {
+        title.textContent = value;
+        this.store.renameGroup(group.id, value);
+      } else {
+        title.textContent = group.title || '分组';
+      }
+    };
+    input.addEventListener('pointerdown', (event) => event.stopPropagation());
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+
+  createGroupFromSelection() {
+    const group = this.store.createGroup();
+    if (!group) {
+      this.notify('先在画布上选中节点，再创建分组', 'warning');
+      return;
+    }
+    this.notify(`已创建分组「${group.title}」`, 'success');
   }
 
   createNodeElement(node) {
@@ -348,13 +488,16 @@ export class Canvas {
   }
 
   renderSelection() {
-    const { nodeId, edgeId, nodeIds } = this.store.state.selection;
+    const { nodeId, edgeId, nodeIds, groupId } = this.store.state.selection;
     const selected = new Set(Array.isArray(nodeIds) && nodeIds.length ? nodeIds : nodeId ? [nodeId] : []);
     for (const [id, element] of this.nodeEls) {
       element.classList.toggle('selected', selected.has(id));
     }
     for (const [id, element] of this.edgeEls) {
       element.classList.toggle('selected', id === edgeId);
+    }
+    for (const [id, element] of this.groupEls) {
+      element.classList.toggle('selected', id === groupId);
     }
   }
 
@@ -445,6 +588,9 @@ export class Canvas {
       this.store.autoLayout();
       requestAnimationFrame(() => this.fitView());
     });
+    document.getElementById('btn-group')?.addEventListener('click', () =>
+      this.createGroupFromSelection(),
+    );
     document.getElementById('btn-undo')?.addEventListener('click', () => this.store.undo());
     document.getElementById('btn-redo')?.addEventListener('click', () => this.store.redo());
     this.updateHistoryButtons();
@@ -452,6 +598,12 @@ export class Canvas {
 
   onNodePointerDown(event) {
     if (event.button !== 0) return;
+    const groupElement = event.target.closest('.node-group');
+    if (groupElement) {
+      const group = this.store.groupById(groupElement.dataset.id);
+      if (group) this.onGroupPointerDown(event, group, groupElement);
+      return;
+    }
     const port = event.target.closest('.port');
     const nodeElement = event.target.closest('.node');
     if (!nodeElement) return;
@@ -619,6 +771,7 @@ export class Canvas {
   onCanvasPointerDown(event) {
     if (event.button !== 0 && event.button !== 1) return;
     if (event.target.closest('.node') || event.target.closest('.edge')) return;
+    if (event.target.closest('.node-group')) return;
     if (event.target.closest('.empty-hint, button, a')) return;
     event.preventDefault();
     this.canvas.focus({ preventScroll: true });
@@ -705,6 +858,14 @@ export class Canvas {
         const group = this.edgeEls.get(edge.id);
         if (group) this.updateEdgeElement(group, edge);
       }
+      if (this.drag.groupId) {
+        const group = this.store.groupById(this.drag.groupId);
+        const element = this.groupEls.get(this.drag.groupId);
+        if (group && element) {
+          this.positionGroupElement(element, group);
+          element.classList.add('dragging');
+        }
+      }
       this.drawMinimap();
       return;
     }
@@ -775,6 +936,9 @@ export class Canvas {
     if (this.drag) {
       const element = this.nodeEls.get(this.drag.nodeId);
       element?.classList.remove('dragging');
+      if (this.drag.groupId) {
+        this.groupEls.get(this.drag.groupId)?.classList.remove('dragging');
+      }
       if (this.drag.moved) {
         this.store.emit('graph');
         this.store.emit('selection');

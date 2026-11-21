@@ -15,6 +15,7 @@ from typing import Any
 SCHEMA_VERSION = "1.0.0"
 MAX_NODES = 300
 MAX_EDGES = 1200
+MAX_GROUPS = 200
 
 
 def _as_number(value: Any, default: float) -> float:
@@ -187,6 +188,46 @@ def _normalize_edges(
     return edges
 
 
+def _normalize_groups(
+    raw_groups: Any,
+    seen_nodes: set[str],
+    warnings: list[str],
+) -> list[dict[str, Any]]:
+    """分组只是画布标注：丢弃不存在的成员，不参与执行。"""
+    if raw_groups is None:
+        return []
+    if not isinstance(raw_groups, list):
+        warnings.append("groups 不是数组，已忽略")
+        return []
+    groups: list[dict[str, Any]] = []
+    seen_groups: set[str] = set()
+    for index, raw in enumerate(raw_groups[:MAX_GROUPS]):
+        if not isinstance(raw, dict):
+            warnings.append(f"第 {index + 1} 个分组不是对象，已忽略")
+            continue
+        group_id = str(raw.get("id") or f"g{index + 1}").strip() or f"g{index + 1}"
+        if group_id in seen_groups:
+            warnings.append(f"分组 id 重复：{group_id}，已忽略")
+            continue
+        raw_ids = raw.get("node_ids")
+        if not isinstance(raw_ids, list):
+            warnings.append(f"分组 {group_id} 缺少 node_ids，已忽略")
+            continue
+        members: list[str] = []
+        for item in raw_ids:
+            if isinstance(item, str) and item in seen_nodes and item not in members:
+                members.append(item)
+        if not members:
+            warnings.append(f"分组 {group_id} 没有有效节点，已忽略")
+            continue
+        seen_groups.add(group_id)
+        title = str(raw.get("title") or "分组").strip()[:80] or "分组"
+        groups.append({"id": group_id, "title": title, "node_ids": members})
+    if len(raw_groups) > MAX_GROUPS:
+        warnings.append(f"分组数量超过上限 {MAX_GROUPS}，已截断")
+    return groups
+
+
 def validate_template(
     data: Any, *, require_nodes: bool = False
 ) -> tuple[dict[str, Any] | None, list[str], list[str]]:
@@ -215,6 +256,9 @@ def validate_template(
     if edges is None:
         return None, errors, warnings
     template["edges"] = edges
+    template["groups"] = _normalize_groups(
+        template.get("groups"), {node["id"] for node in nodes}, warnings
+    )
 
     cycle = find_cycle(template)
     if cycle:
