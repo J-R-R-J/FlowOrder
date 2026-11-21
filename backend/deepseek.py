@@ -184,11 +184,11 @@ def speech_to_text(
     timeout: float = 120.0,
     max_seconds: float = 3600.0,
 ) -> dict[str, Any]:
-    from .media import wav_duration_seconds
+    from .media import audio_duration_seconds
     from .safe_path import read_bytes
 
     raw = read_bytes(path, max_bytes=100 * 1024 * 1024)
-    duration = wav_duration_seconds(raw)
+    duration = audio_duration_seconds(raw)
     if duration is not None and duration > max_seconds:
         raise DeepSeekError(
             f"音频时长 {duration:.0f}s 超过上限 {max_seconds:.0f}s"
