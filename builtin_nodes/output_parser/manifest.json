@@ -1,0 +1,27 @@
+{
+  "id": "output_parser",
+  "name": "结构化输出解析",
+  "description": "从模型回复中提取 JSON，按精简 JSON Schema 校验，输出解析结果、是否有效与错误列表。",
+  "category": "AI 模型",
+  "icon": "{ }",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "OutputParserNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "文本 / 回复"}
+  ],
+  "output_ports": [
+    {"name": "parsed", "type": "any", "label": "解析结果"},
+    {"name": "valid", "type": "boolean", "label": "有效"},
+    {"name": "errors", "type": "array", "label": "错误"},
+    {"name": "text", "type": "string", "label": "原始文本"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "schema": {"type": "string", "title": "JSON Schema（对象）", "format": "textarea", "default": "{\n  \"type\": \"object\",\n  \"required\": [],\n  \"properties\": {}\n}"},
+      "autofix": {"type": "boolean", "title": "尝试从 Markdown/文本中提取 JSON", "default": true},
+      "strict": {"type": "boolean", "title": "存在校验错误时使节点失败", "default": false}
+    }
+  }
+}

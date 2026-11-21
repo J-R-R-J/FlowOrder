@@ -1,0 +1,28 @@
+{
+  "id": "text_splitter",
+  "name": "文本切分",
+  "description": "把长文本或文档数组切成带重叠的片段，保留来源元数据，供向量化或检索使用。",
+  "category": "数据",
+  "icon": "✂",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "TextSplitterNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "文本 / 文档"},
+    {"name": "documents", "type": "array", "label": "文档数组"}
+  ],
+  "output_ports": [
+    {"name": "chunks", "type": "array", "label": "片段"},
+    {"name": "count", "type": "integer", "label": "片段数"},
+    {"name": "text", "type": "string", "label": "拼接文本"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "text": {"type": "string", "title": "文本（可留空用输入）", "format": "textarea", "default": ""},
+      "chunk_size": {"type": "integer", "title": "片段长度（字符）", "default": 800},
+      "overlap": {"type": "integer", "title": "重叠长度（字符）", "default": 80},
+      "separator": {"type": "string", "title": "拼接分隔符", "default": "\n\n"}
+    }
+  }
+}
