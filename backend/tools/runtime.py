@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from ..audit import record
 from ..config import AppPaths
@@ -16,6 +16,8 @@ from .files import glob_files, grep_files, read_file
 from .policy import ToolDenied, ToolPolicy
 from .write import edit_file, write_file
 
+SubagentHandler = Callable[[str, str], dict[str, Any]]
+
 _SPECS: dict[str, dict[str, Any]] = {
     "read_file": {"risk": "read", "description": "读取工作区内文本文件（2MB 上限）"},
     "glob": {"risk": "read", "description": "按 glob 查找工作区文件"},
@@ -24,6 +26,7 @@ _SPECS: dict[str, dict[str, Any]] = {
     "edit_file": {"risk": "write", "description": "把唯一出现的文本替换一次"},
     "run_command": {"risk": "high", "description": "执行白名单绝对路径命令（需审批）"},
     "skill": {"risk": "read", "description": "读取内置节点的使用指南（guide.md）"},
+    "subagent": {"risk": "read", "description": "交给只读子 Agent 处理一段独立任务"},
 }
 
 
@@ -34,16 +37,19 @@ class ToolRuntime:
         approval: ApprovalGate,
         *,
         paths: AppPaths | None = None,
+        subagent: SubagentHandler | None = None,
     ) -> None:
         self.policy = policy
         self.approval = approval
         self.paths = paths
+        self.subagent = subagent
 
     def catalog(self) -> list[dict[str, Any]]:
         return [
             {"name": name, **spec}
             for name, spec in _SPECS.items()
             if name in self.policy.allowed
+            and (name != "subagent" or self.subagent is not None)
         ]
 
     def call(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -104,7 +110,22 @@ class ToolRuntime:
             from .skills import read_skill
 
             return read_skill(str(args.get("name") or ""))
+        if name == "subagent":
+            return self._run_subagent(args)
+        if name == "workflow":
+            raise ToolDenied("workflow 工具尚未开放")
         raise ToolDenied(f"未知工具：{name}")
+
+    def _run_subagent(self, args: dict[str, Any]) -> dict[str, Any]:
+        if self.subagent is None:
+            raise ToolDenied("子 Agent 服务不可用")
+        template = str(args.get("template") or "readonly").strip()
+        if template != "readonly":
+            raise ToolDenied("子 Agent 只能使用 readonly 模板")
+        task = str(args.get("task") or "").strip()
+        if not 1 <= len(task) <= 8000:
+            raise ToolDenied("子 Agent 任务长度必须在 1..8000 字符之间")
+        return self.subagent(task, template)
 
     @staticmethod
     def _detail(name: str, result: Any) -> dict[str, Any]:
@@ -120,6 +141,12 @@ class ToolRuntime:
             return {"exit_code": result.get("exit_code")}
         if name == "skill":
             return {"name": result.get("name"), "bytes": result.get("bytes")}
+        if name == "subagent":
+            return {
+                "template": result.get("template"),
+                "usage": result.get("usage"),
+                "chars": len(str(result.get("text") or "")),
+            }
         return {}
 
     def _audit(self, name: str, args: dict[str, Any], outcome: str, detail: dict[str, Any]) -> None:

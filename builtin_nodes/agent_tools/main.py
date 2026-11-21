@@ -40,7 +40,11 @@ def _catalog_text(runtime: ToolRuntime) -> str:
 
 
 def _build_runtime(
-    params: dict[str, Any], paths: Any, services: dict[str, Any]
+    params: dict[str, Any],
+    paths: Any,
+    services: dict[str, Any],
+    *,
+    subagent: Any = None,
 ) -> tuple[ToolRuntime, ApprovalGate]:
     workspace = _workspace_root(paths, str(params.get("workspace") or ""))
     allowed = set(parse_json(params.get("tools"), ["read_file", "glob", "grep"]) or [])
@@ -51,7 +55,7 @@ def _build_runtime(
         allowed_commands=frozenset(str(item) for item in commands if isinstance(item, str)),
     )
     gate = services.get("approvals") or ApprovalGate()
-    return ToolRuntime(policy, gate, paths=paths), gate
+    return ToolRuntime(policy, gate, paths=paths, subagent=subagent), gate
 
 
 def _initial_messages(
@@ -136,7 +140,35 @@ class AgentToolsNode(BaseNode):
         provider = get_provider(provider_id)
         model = resolve_model(self.params, config, provider)
 
-        runtime, gate = _build_runtime(self.params, paths, services)
+        def _subagent(task: str, template: str) -> dict[str, Any]:
+            result = chat(
+                provider_id=provider_id,
+                model=model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "你是只读子 Agent：只分析或总结给定任务，"
+                        "不能调用工具、不能要求执行命令。",
+                    },
+                    {"role": "user", "content": task},
+                ],
+                config=config,
+                store=secrets,
+                temperature=0.2,
+                max_tokens=1024,
+                reasoning_effort="auto",
+                response_format="text",
+                timeout=float(self.params.get("timeout") or 60),
+            )
+            return {
+                "text": result["text"],
+                "template": template,
+                "usage": result.get("usage") or {},
+            }
+
+        runtime, gate = _build_runtime(
+            self.params, paths, services, subagent=_subagent
+        )
 
         messages = _initial_messages(self.params, inputs, runtime)
         max_steps = max(1, min(int(self.params.get("max_steps") or 6), 20))
@@ -208,6 +240,9 @@ class AgentToolsNode(BaseNode):
                     "usage": {"total_tokens": total_tokens},
                 }
             outcome = runtime.call(tool_name, arguments)
+            if tool_name == "subagent" and outcome.get("ok"):
+                sub_usage = (outcome.get("result") or {}).get("usage") or {}
+                total_tokens += int(sub_usage.get("total_tokens") or 0)
             transcript.append(
                 {
                     "step": step,
