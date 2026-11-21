@@ -349,6 +349,17 @@ class PluginLoader:
         log.warning("插件导入目录不存在，已跳过：%s", root)
         return None
 
+    def ensure_layout(self) -> None:
+        """首次启动准备 ``nodes/packages/`` 与 packages.json，降低添加插件成本。"""
+        try:
+            self.user_dir.mkdir(parents=True, exist_ok=True)
+            (self.user_dir / "packages").mkdir(exist_ok=True)
+            path = self.user_dir / "packages.json"
+            if not path.exists():
+                path.write_text('{"packages": ["packages"]}', encoding="utf-8")
+        except OSError as exc:
+            log.warning("插件目录初始化失败：%s", exc)
+
     def package_roots(self) -> list[Path]:
         """读取 ``nodes/packages.json`` 的导入目录。
 
@@ -398,6 +409,7 @@ class PluginLoader:
             unregister(record.id)
         self.records.clear()
         self._failed.clear()
+        self.ensure_layout()
 
         available: list[PluginRecord] = []
         seen_dirs: set[str] = set()
