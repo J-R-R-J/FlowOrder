@@ -1,0 +1,27 @@
+{
+  "id": "moderation",
+  "name": "内容审核",
+  "description": "本地敏感词与 PII 检查：命中词表、脱敏邮箱/手机号/证件号/银行卡，输出标记、分类与分数。",
+  "category": "AI 模型",
+  "icon": "⚠",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "ModerationNode",
+  "input_ports": [
+    {"name": "input", "type": "any", "label": "文本"}
+  ],
+  "output_ports": [
+    {"name": "flagged", "type": "boolean", "label": "标记"},
+    {"name": "categories", "type": "dict", "label": "分类"},
+    {"name": "scores", "type": "dict", "label": "分数"},
+    {"name": "text", "type": "string", "label": "脱敏文本"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "blocklist": {"type": "string", "title": "敏感词（JSON 数组）", "format": "textarea", "default": "[]"},
+      "mask_pii": {"type": "boolean", "title": "脱敏邮箱/手机号/证件号/银行卡", "default": true},
+      "max_chars": {"type": "integer", "title": "最大检查字符数", "default": 100000}
+    }
+  }
+}

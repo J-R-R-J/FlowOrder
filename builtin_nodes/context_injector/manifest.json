@@ -1,0 +1,28 @@
+{
+  "id": "context_injector",
+  "name": "上下文注入",
+  "description": "把检索到的文档去重、截断并按模板拼进 system/user 消息，输出可直送 LLM 的 messages。",
+  "category": "知识库",
+  "icon": "⇥",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "ContextInjectorNode",
+  "input_ports": [
+    {"name": "documents", "type": "array", "label": "文档数组"},
+    {"name": "input", "type": "any", "label": "用户问题"}
+  ],
+  "output_ports": [
+    {"name": "messages", "type": "array", "label": "消息数组"},
+    {"name": "context_text", "type": "string", "label": "上下文"},
+    {"name": "count", "type": "integer", "label": "文档数"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "template": {"type": "string", "title": "提示词模板", "format": "textarea", "default": "参考资料：\n{{context}}\n\n问题：{{input}}"},
+      "role": {"type": "string", "title": "消息角色", "enum": ["user", "system"], "default": "user"},
+      "max_chars": {"type": "integer", "title": "上下文最大字符数", "default": 20000},
+      "dedupe": {"type": "boolean", "title": "按内容去重", "default": true}
+    }
+  }
+}
