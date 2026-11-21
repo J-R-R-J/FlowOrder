@@ -193,6 +193,13 @@ export class Store {
         y: Math.round(node.y),
       };
       if (node.label) item.label = node.label;
+      if (node.muted === true) item.muted = true;
+      if (node.bypassed === true) item.bypassed = true;
+      if (node.collapsed === true) item.collapsed = true;
+      if (node.cache === true) item.cache = true;
+      if (Array.isArray(node.param_ports) && node.param_ports.length) {
+        item.param_ports = [...node.param_ports];
+      }
       return item;
     });
     const edges = state.edges.map((edge) => ({

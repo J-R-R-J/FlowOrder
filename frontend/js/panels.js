@@ -606,6 +606,18 @@ export class Panels {
     this.renderTemplateInspector();
   }
 
+  buildNodeToggle(labelText, checked, hint, onChange) {
+    const wrap = el('label', 'field-check');
+    wrap.title = hint;
+    const input = el('input');
+    input.type = 'checkbox';
+    input.checked = Boolean(checked);
+    const text = el('span', '', labelText);
+    input.addEventListener('change', () => onChange(input.checked));
+    wrap.append(input, text);
+    return wrap;
+  }
+
   renderNodeInspector(node) {
     const manifest = this.store.manifestFor(node.type);
     const fragment = document.createDocumentFragment();
@@ -672,6 +684,44 @@ export class Panels {
     nameField.appendChild(nameInput);
     nameSection.appendChild(nameField);
     fragment.appendChild(nameSection);
+
+    const options = el('div', 'inspector-section');
+    options.appendChild(el('h3', '', '执行选项'));
+    options.appendChild(
+      this.buildNodeToggle(
+        '节点结果缓存',
+        Boolean(node.cache),
+        '仅纯节点（文本/条件/合并等）会命中缓存',
+        (checked) => this.store.updateNode(node.id, { cache: checked }, { history: true }),
+      ),
+    );
+    options.appendChild(
+      this.buildNodeToggle(
+        '静音（Mute）',
+        Boolean(node.muted),
+        '保留连线，但运行时跳过该节点',
+        (checked) =>
+          this.store.updateNode(
+            node.id,
+            { muted: checked, bypassed: checked ? false : node.bypassed },
+            { history: true },
+          ),
+      ),
+    );
+    options.appendChild(
+      this.buildNodeToggle(
+        '旁路（Bypass）',
+        Boolean(node.bypassed),
+        '输入直接传给输出，适合 A/B 对比',
+        (checked) =>
+          this.store.updateNode(
+            node.id,
+            { bypassed: checked, muted: checked ? false : node.muted },
+            { history: true },
+          ),
+      ),
+    );
+    fragment.appendChild(options);
 
     const paramsSection = el('div', 'inspector-section');
     paramsSection.appendChild(el('h3', '', '参数'));
