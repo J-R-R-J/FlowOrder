@@ -3,6 +3,7 @@
 import { clearCardCache, hasCustomCard, mountNodeCard } from './nodecard.js';
 import {
   FUNNEL_LIMIT,
+  manifestMissing,
   NODE_H,
   NODE_W,
   cardFields,
@@ -257,7 +258,7 @@ export class Canvas {
     const manifest = this.store.manifestFor(node.type);
     const height = nodeHeight(manifest, node);
     const element = makeElement('div', `node ${categoryClass(manifest.category)}`);
-    if (manifest.missing) element.classList.add('missing');
+    if (manifestMissing(manifest)) element.classList.add('missing');
     if (node.muted) element.classList.add('muted');
     if (node.bypassed) element.classList.add('bypassed');
     if (node.collapsed) element.classList.add('collapsed');
@@ -335,7 +336,7 @@ export class Canvas {
       }
     }
 
-    if (manifest.missing) {
+    if (manifestMissing(manifest)) {
       const badge = makeElement('span', 'node-badge', '未安装');
       element.appendChild(badge);
     }

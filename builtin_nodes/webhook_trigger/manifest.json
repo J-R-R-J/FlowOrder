@@ -1,0 +1,22 @@
+{
+  "id": "webhook_trigger",
+  "name": "Webhook 触发",
+  "description": "外部 POST /api/webhooks/<secret> 时启动流程，并把请求 JSON 作为变量传入。",
+  "category": "触发",
+  "icon": "⇢",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "WebhookTriggerNode",
+  "input_ports": [],
+  "output_ports": [
+    {"name": "trigger", "type": "any", "label": "触发信息"},
+    {"name": "payload", "type": "any", "label": "请求数据"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "enabled": {"type": "boolean", "title": "启用", "default": true},
+      "secret": {"type": "string", "title": "Webhook 密钥（URL 路径）", "default": ""}
+    }
+  }
+}

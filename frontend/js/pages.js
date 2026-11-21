@@ -1,6 +1,6 @@
 /* 独立页面：节点库、模板库与运行记录。 */
 
-import { CATEGORIES, categoryClass, formatDateTime, formatDuration, truncate } from './model.js';
+import { CATEGORIES, categoryClass, formatDateTime, formatDuration, manifestMissing, truncate } from './model.js';
 import { VirtualNodeGrid } from './virtual.js';
 
 const STATUS_TEXT = {
@@ -180,16 +180,17 @@ export class NodeLibraryPage {
     });
     guide.title = `${manifest.name || manifest.id} 的使用指南`;
     actions.appendChild(guide);
-    const add = button(manifest.missing ? '未安装' : '加入画布', 'btn small subtle', (event) => {
+    const missing = manifestMissing(manifest);
+    const add = button(missing ? '未安装' : '加入画布', 'btn small subtle', (event) => {
       event.stopPropagation();
-      if (manifest.missing) return;
+      if (missing) return;
       this.onAdd?.(manifest.id);
     });
-    add.disabled = Boolean(manifest.missing);
+    add.disabled = missing;
     actions.appendChild(add);
     foot.appendChild(actions);
     card.appendChild(foot);
-    if (!manifest.missing) {
+    if (!missing) {
       card.addEventListener('click', () => this.onAdd?.(manifest.id));
       card.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') this.onAdd?.(manifest.id);

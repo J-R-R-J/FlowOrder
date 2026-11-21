@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import hmac
 import json
 import logging
 import os
@@ -88,7 +89,7 @@ def parse_trigger_nodes(template: dict[str, Any]) -> list[dict[str, Any]]:
     triggers: list[dict[str, Any]] = []
     for node in template.get("nodes") or []:
         node_type = str(node.get("type") or "")
-        if node_type not in {"schedule_trigger", "process_trigger", "window_trigger"}:
+        if node_type not in {"schedule_trigger", "process_trigger", "window_trigger", "webhook_trigger"}:
             continue
         params = node.get("params") if isinstance(node.get("params"), dict) else {}
         if params.get("enabled") is False:
@@ -287,6 +288,33 @@ class TriggerService:
             except asyncio.CancelledError:
                 pass
             self._task = None
+
+    async def fire_webhook(self, secret: str, payload: dict[str, Any]):
+        """按 webhook_trigger 的 secret 找到模板并启动运行。"""
+        clean = str(secret or "").strip()
+        if len(clean) < 8:
+            return None
+        for item in self.templates.list():
+            template_id = str(item.get("id") or "")
+            if not template_id:
+                continue
+            template = self.templates.get(template_id)
+            if not isinstance(template, dict):
+                continue
+            for node in template.get("nodes") or []:
+                if str(node.get("type")) != "webhook_trigger":
+                    continue
+                params = node.get("params") if isinstance(node.get("params"), dict) else {}
+                if params.get("enabled") is False:
+                    continue
+                expected = str(params.get("secret") or "")
+                if not expected or not hmac.compare_digest(expected, clean):
+                    continue
+                variables = dict(payload)
+                variables["payload"] = payload
+                variables["triggered_at"] = now_iso()
+                return await self.run_service.start(template, variables)
+        return None
 
     async def _loop(self) -> None:
         while not self._stopping:

@@ -3,17 +3,7 @@
 import { api } from './api.js';
 import { collectImagePreviews, imageThumb, imageThumbSrc } from './image.js';
 import { renderMarkdown } from './markdown.js';
-import {
-  CATEGORIES,
-  FUNNEL_LIMIT,
-  categoryClass,
-  formatDateTime,
-  formatDuration,
-  formatTime,
-  funnelEntries,
-  escapeHtml,
-  truncate,
-} from './model.js';
+import { CATEGORIES, FUNNEL_LIMIT, categoryClass, formatDateTime, formatDuration, formatTime, funnelEntries, escapeHtml, truncate, manifestMissing } from './model.js';
 
 const STATUS_TEXT = {
   queued: '排队',
@@ -645,7 +635,7 @@ export class Panels {
     head.append(duplicate, remove);
     fragment.appendChild(head);
 
-    if (manifest.missing) {
+    if (manifestMissing(manifest)) {
       fragment.appendChild(
         el('div', 'warn-note', `节点类型「${node.type}」尚未安装。参数会保留，安装对应插件后即可运行。`),
       );
@@ -1945,8 +1935,8 @@ export class Panels {
       guideSection.appendChild(markdown);
       body.appendChild(guideSection);
     }
-    if (manifest.missing || manifest.error) {
-      body.appendChild(el('div', 'warn-note', `插件状态：${manifest.missing ? '依赖缺失' : '加载失败'}${manifest.error ? `（${manifest.error}）` : ''}`));
+    if (manifestMissing(manifest) || manifest.error) {
+      body.appendChild(el('div', 'warn-note', `插件状态：${manifestMissing(manifest) ? '依赖缺失' : '加载失败'}${manifest.error ? `（${manifest.error}）` : ''}`));
     }
 
     const section = (title) => {

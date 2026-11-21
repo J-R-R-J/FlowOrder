@@ -228,12 +228,22 @@ def main(argv: list[str] | None = None) -> int:
         port=port,
         log_level="warning",
         access_log=False,
+        # 窗口版（PyInstaller console=False）没有 sys.stdout/stderr，
+        # uvicorn 默认 formatter 会在 isatty() 上抛异常；日志已由
+        # backend.crash 统一接管，因此禁用 uvicorn 的 dictConfig。
+        log_config=None,
     )
     try:
         server = uvicorn.Server(uvicorn.Config(**config_kwargs))
     except TypeError:  # pragma: no cover - 兼容旧版 uvicorn
         server = uvicorn.Server(
-            uvicorn.Config(app=app, host="127.0.0.1", port=port, log_level="warning")
+            uvicorn.Config(
+                app=app,
+                host="127.0.0.1",
+                port=port,
+                log_level="warning",
+                log_config=None,
+            )
         )
 
     thread = threading.Thread(target=server.run, name="floworder-uvicorn", daemon=True)

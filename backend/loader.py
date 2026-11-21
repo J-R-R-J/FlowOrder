@@ -103,7 +103,8 @@ class PluginRecord:
             "loaded": self.loaded,
             "imported": self.imported,
             "error": self.error,
-            "missing": list(self.missing),
+            "missing": bool(self.missing),
+            "missing_dependencies": list(self.missing),
             "input_ports": ports_in,
             "output_ports": ports_out,
         }
@@ -127,7 +128,8 @@ class PluginRecord:
             "requires": manifest.get("requires") or {},
             "loaded": self.loaded,
             "imported": self.imported,
-            "missing": list(self.missing),
+            "missing": bool(self.missing),
+            "missing_dependencies": list(self.missing),
             "error": self.error,
             "audit": list(self.audit),
         }
@@ -316,11 +318,81 @@ class PluginLoader:
         self._dll_handles.append(handle)
 
     # ---- 发现（只读清单，不执行插件代码） -------------------------
+    @staticmethod
+    def _package_entries(data: Any) -> list[Any]:
+        entries = data.get("packages") if isinstance(data, dict) else data
+        if not isinstance(entries, list):
+            log.warning("packages.json 的 packages 必须是数组")
+            return []
+        return entries
+
+    @staticmethod
+    def _resolve_package(entry: Any, user_dir: Path) -> Path | None:
+        if isinstance(entry, str):
+            raw, enabled = entry, True
+        elif isinstance(entry, dict):
+            raw = str(entry.get("path") or "").strip()
+            enabled = entry.get("enabled", True) is not False
+        else:
+            return None
+        if not raw or not enabled:
+            return None
+        root = Path(raw).expanduser()
+        if not root.is_absolute():
+            root = user_dir / root
+        try:
+            root = root.resolve()
+        except OSError:
+            return None
+        if root.is_dir():
+            return root
+        log.warning("插件导入目录不存在，已跳过：%s", root)
+        return None
+
+    def package_roots(self) -> list[Path]:
+        """读取 ``nodes/packages.json`` 的导入目录。
+
+        格式兼容两种：
+        ``["C:/plugins", "my-pack"]``
+        ``{"packages": [{"path": "my-pack", "enabled": true}]}``
+        相对路径按用户节点目录解析；文件不存在时返回空列表。
+        """
+        path = self.user_dir / "packages.json"
+        if not path.is_file():
+            return []
+        try:
+            data = read_json(path)
+        except (OSError, ValueError) as exc:
+            log.warning("packages.json 读取失败：%s", exc)
+            return []
+        roots: list[Path] = []
+        for entry in self._package_entries(data):
+            root = self._resolve_package(entry, self.user_dir)
+            if root is not None:
+                roots.append(root)
+        return roots
+
+    @staticmethod
+    def _plugin_dirs(root: Path) -> list[Path]:
+        if (root / "manifest.json").is_file():
+            return [root]
+        return sorted(
+            (
+                child
+                for child in root.iterdir()
+                if child.is_dir()
+                and not child.name.startswith((".", "_"))
+                and (child / "manifest.json").exists()
+            ),
+            key=lambda item: item.name.lower(),
+        )
+
     def scan_all(self) -> list[PluginRecord]:
         """启动扫描：只读 manifest.json / guide.md / 卡片声明，绝不 import。
 
-        插件模块的顶层代码、网络请求、重型依赖都推迟到第一次真正执行该
-        节点时（``resolve``），因此节点数量不会拖慢应用启动。
+        插件来源：内置目录、用户节点目录，以及 ``packages.json`` 声明的
+        导入目录。插件模块的顶层代码、网络请求、重型依赖都推迟到第一次
+        真正执行该节点时（``resolve``），因此节点数量不会拖慢应用启动。
         """
         for record in self.records.values():
             unregister(record.id)
@@ -328,28 +400,29 @@ class PluginLoader:
         self._failed.clear()
 
         available: list[PluginRecord] = []
-        for directory, source in (
-            (self.builtin_dir, "builtin"),
-            (self.user_dir, "user"),
-        ):
+        seen_dirs: set[str] = set()
+        roots = [(self.builtin_dir, "builtin"), (self.user_dir, "user")]
+        roots.extend((root, "package") for root in self.package_roots())
+        for directory, source in roots:
             if not directory.exists():
                 continue
-            for plugin_dir in sorted(
-                (
-                    child
-                    for child in directory.iterdir()
-                    if child.is_dir()
-                    and not child.name.startswith((".", "_"))
-                    and (child / "manifest.json").exists()
-                ),
-                key=lambda item: item.name.lower(),
-            ):
+            try:
+                plugin_dirs = self._plugin_dirs(directory)
+            except OSError as exc:
+                log.warning("扫描插件目录失败 %s：%s", directory, exc)
+                continue
+            for plugin_dir in plugin_dirs:
+                key = str(plugin_dir.resolve()).lower()
+                if key in seen_dirs:
+                    continue
+                seen_dirs.add(key)
                 record = self._scan_plugin(plugin_dir, source)
                 if record.loaded:
                     available.append(record)
                 else:
                     self._failed.append(record)
-        return available
+        # 同 id 后扫描者覆盖先扫描者（用户/导入目录可覆盖内置节点）。
+        return [item for item in available if self.records.get(item.id) is item]
 
     def load_all(self) -> list[PluginRecord]:
         """兼容入口：扫描并立即导入全部插件（测试与旧调用方使用）。
@@ -407,14 +480,10 @@ class PluginLoader:
             manifest=manifest,
         )
 
-        # 插件自带 vendored 依赖：<插件目录>/lib 先于全局 plugin_libs 进入 sys.path。
-        # 这样插件作者可以直接把 cp313 的纯 Python/二进制包随插件分发，终端用户
-        # 不需要安装 Python，也不需要执行 pip。
+        # 依赖检查需要看到插件自带 lib；DLL 目录仍延迟到首次导入。
         lib_dir = plugin_dir / "lib"
         if lib_dir.is_dir() and str(lib_dir) not in sys.path:
             sys.path.insert(0, str(lib_dir))
-        self._add_dll_directory(plugin_dir)
-        self._add_dll_directory(lib_dir)
 
         ok, missing = _check_requires(manifest.get("requires") or {})
         if not ok:
@@ -434,16 +503,6 @@ class PluginLoader:
         card = manifest.get("card")
         if isinstance(card, dict):
             record.card = card
-        issues = import_audit.audit_file(entry_path)
-        if issues:
-            record.audit = [issue.to_dict() for issue in issues]
-            log.warning(
-                "插件 %s 顶层存在重型导入（应移入 run()/按需加载）：%s",
-                plugin_id,
-                "，".join(
-                    f"{issue.module}@{issue.line}（{issue.scope}）" for issue in issues
-                ),
-            )
         record.loaded = True
         self.records[plugin_id] = record
         return record
@@ -461,6 +520,7 @@ class PluginLoader:
             if record.imported and cls is not None:
                 return cls
             try:
+                self._prepare_plugin(record)
                 cls = self._import_record(record)
             except BaseException as exc:  # 插件代码可能抛 SystemExit 等
                 if isinstance(exc, KeyboardInterrupt):
@@ -475,6 +535,28 @@ class PluginLoader:
                 return None
             log.info("已导入节点插件 %s（%s）", plugin_id, record.source)
             return cls
+
+    def _prepare_plugin(self, record: PluginRecord) -> None:
+        """首次运行前才加入 lib/DLL 路径并做顶层导入审计，避免拖慢启动。"""
+        lib_dir = record.path / "lib"
+        if lib_dir.is_dir() and str(lib_dir) not in sys.path:
+            sys.path.insert(0, str(lib_dir))
+        self._add_dll_directory(record.path)
+        self._add_dll_directory(lib_dir)
+        entry_path, entry_error = _entry_path(record.path, record.manifest)
+        if entry_path is None:
+            return
+        issues = import_audit.audit_file(entry_path)
+        if not issues:
+            return
+        record.audit = [issue.to_dict() for issue in issues]
+        log.warning(
+            "插件 %s 顶层存在重型导入（应移入 run()/按需加载）：%s",
+            record.id,
+            "，".join(
+                f"{issue.module}@{issue.line}（{issue.scope}）" for issue in issues
+            ),
+        )
 
     def _import_record(self, record: PluginRecord) -> type[BaseNode] | None:
         manifest = record.manifest

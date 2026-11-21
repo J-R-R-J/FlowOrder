@@ -388,7 +388,7 @@ function compactValue(value, key) {
 }
 
 export function cardFields(manifest, node) {
-  if (!manifest || manifest.missing) return [];
+  if (!manifest || manifestMissing(manifest)) return [];
   const properties = manifest.params_schema?.properties;
   if (!properties || typeof properties !== 'object') return [];
   const params = node?.params || {};
@@ -417,7 +417,7 @@ export function cardFields(manifest, node) {
 
 export function nodeSummary(manifest, node) {
   const params = node?.params || {};
-  if (!manifest || manifest.missing) return '待安装插件';
+  if (!manifest || manifestMissing(manifest)) return '待安装插件';
   switch (manifest.id) {
     case 'agent_model':
       return `${params.provider || 'deepseek'} · ${params.model || '默认模型'}${params.reasoning_effort && params.reasoning_effort !== 'auto' ? ` · ${params.reasoning_effort}` : ''}`;
@@ -472,6 +472,12 @@ export function nodeSummary(manifest, node) {
 export function edgePath(x1, y1, x2, y2) {
   const dx = Math.max(46, Math.abs(x2 - x1) * 0.42);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+
+export function manifestMissing(manifest) {
+  const value = manifest?.missing;
+  return Array.isArray(value) ? value.length > 0 : Boolean(value);
 }
 
 export function wouldCreateCycle(edges, source, target) {

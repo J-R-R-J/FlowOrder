@@ -92,7 +92,13 @@ export class Store {
 
   setManifests(manifests) {
     this.state.manifests = Array.isArray(manifests) ? manifests : [];
-    this.state.manifestById = new Map(this.state.manifests.map((item) => [item.id, item]));
+    const byId = new Map();
+    for (const item of this.state.manifests) {
+      if (!item) continue;
+      if (item.id) byId.set(item.id, item);
+      if (item.type && item.type !== item.id) byId.set(item.type, item);
+    }
+    this.state.manifestById = byId;
     this.emit('manifests', this.state.manifests);
   }
 

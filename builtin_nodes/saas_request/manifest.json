@@ -1,0 +1,53 @@
+{
+  "id": "saas_request",
+  "name": "SaaS 请求",
+  "description": "用 access token 调用 GitHub/GitLab/Notion/Google Workspace/Microsoft 365 的 REST API。",
+  "category": "网络",
+  "icon": "☁",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "entry_class": "SaasRequestNode",
+  "input_ports": [
+    {"name": "path", "type": "string", "label": "路径"},
+    {"name": "body", "type": "any", "label": "请求体"}
+  ],
+  "output_ports": [
+    {"name": "status", "type": "integer", "label": "HTTP 状态"},
+    {"name": "data", "type": "any", "label": "解析结果"},
+    {"name": "text", "type": "string", "label": "响应文本"},
+    {"name": "url", "type": "string", "label": "请求 URL"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "integration": {
+        "type": "string",
+        "title": "服务",
+        "enum": ["github", "gitlab", "notion", "google", "microsoft"],
+        "default": "github"
+      },
+      "method": {
+        "type": "string",
+        "title": "方法",
+        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+        "default": "GET"
+      },
+      "path": {"type": "string", "title": "路径", "default": "/user"},
+      "token": {"type": "string", "title": "Access Token", "default": ""},
+      "base_url": {"type": "string", "title": "Base URL（自建 GitLab 等）", "default": ""},
+      "query": {
+        "type": "string",
+        "title": "Query（JSON 对象）",
+        "format": "textarea",
+        "default": "{}"
+      },
+      "body": {
+        "type": "string",
+        "title": "Body（JSON）",
+        "format": "textarea",
+        "default": ""
+      },
+      "timeout": {"type": "number", "title": "超时（秒）", "default": 30}
+    }
+  }
+}
