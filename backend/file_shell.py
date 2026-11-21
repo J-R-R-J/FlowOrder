@@ -160,6 +160,60 @@ def _load_libraries() -> tuple[Any, Any, Any] | None:
 _LIBS = _load_libraries()
 
 
+def _icon_size(gdi32: Any, hbm: int) -> tuple[int, int] | None:
+    bitmap = _BITMAP()
+    if not gdi32.GetObjectW(hbm, ctypes.sizeof(_BITMAP), ctypes.byref(bitmap)):
+        return None
+    width = int(bitmap.bmWidth)
+    height = int(bitmap.bmHeight)
+    if width <= 0 or height <= 0 or width > MAX_ICON_SIZE or height > MAX_ICON_SIZE:
+        return None
+    return width, height
+
+
+def _read_icon_pixels(
+    user32: Any, gdi32: Any, hbm: int, width: int, height: int
+) -> bytearray | None:
+    screen = user32.GetDC(None)
+    if not screen:
+        return None
+    memory = gdi32.CreateCompatibleDC(screen)
+    if not memory:
+        user32.ReleaseDC(None, screen)
+        return None
+    old = gdi32.SelectObject(memory, hbm)
+    try:
+        header = _BITMAPINFO()
+        header.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        header.bmiHeader.biWidth = width
+        header.bmiHeader.biHeight = -height
+        header.bmiHeader.biPlanes = 1
+        header.bmiHeader.biBitCount = 32
+        header.bmiHeader.biCompression = 0
+        buffer = ctypes.create_string_buffer(width * height * 4)
+        got = gdi32.GetDIBits(
+            memory, hbm, 0, height, buffer, ctypes.byref(header), 0
+        )
+        return bytearray(buffer.raw) if got == height else None
+    finally:
+        gdi32.SelectObject(memory, old)
+        gdi32.DeleteDC(memory)
+        user32.ReleaseDC(None, screen)
+
+
+def _ensure_alpha(data: bytearray) -> None:
+    if any(data[index] for index in range(3, len(data), 4)):
+        return
+    for index in range(3, len(data), 4):
+        data[index] = 255
+
+
+def _swap_bgra(data: bytearray) -> None:
+    # GDI 返回 BGRA；PNG 使用 RGBA。
+    for index in range(0, len(data), 4):
+        data[index], data[index + 2] = data[index + 2], data[index]
+
+
 def _icon_to_png(user32: Any, gdi32: Any, hicon: int) -> bytes | None:
     info = _ICONINFO()
     if not user32.GetIconInfo(hicon, ctypes.byref(info)):
@@ -167,55 +221,15 @@ def _icon_to_png(user32: Any, gdi32: Any, hicon: int) -> bytes | None:
     try:
         if not info.hbmColor:
             return None
-        bitmap = _BITMAP()
-        if not gdi32.GetObjectW(
-            info.hbmColor, ctypes.sizeof(_BITMAP), ctypes.byref(bitmap)
-        ):
+        size = _icon_size(gdi32, info.hbmColor)
+        if size is None:
             return None
-        width = int(bitmap.bmWidth)
-        height = int(bitmap.bmHeight)
-        if width <= 0 or height <= 0 or width > MAX_ICON_SIZE or height > MAX_ICON_SIZE:
+        width, height = size
+        data = _read_icon_pixels(user32, gdi32, info.hbmColor, width, height)
+        if data is None:
             return None
-        screen = user32.GetDC(None)
-        if not screen:
-            return None
-        memory = gdi32.CreateCompatibleDC(screen)
-        if not memory:
-            user32.ReleaseDC(None, screen)
-            return None
-        old = gdi32.SelectObject(memory, info.hbmColor)
-        try:
-            header = _BITMAPINFO()
-            header.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
-            header.bmiHeader.biWidth = width
-            header.bmiHeader.biHeight = -height
-            header.bmiHeader.biPlanes = 1
-            header.bmiHeader.biBitCount = 32
-            header.bmiHeader.biCompression = 0
-            buffer = ctypes.create_string_buffer(width * height * 4)
-            got = gdi32.GetDIBits(
-                memory,
-                info.hbmColor,
-                0,
-                height,
-                buffer,
-                ctypes.byref(header),
-                0,
-            )
-            if got != height:
-                return None
-            data = bytearray(buffer.raw)
-        finally:
-            gdi32.SelectObject(memory, old)
-            gdi32.DeleteDC(memory)
-            user32.ReleaseDC(None, screen)
-
-        if not any(data[index] for index in range(3, len(data), 4)):
-            for index in range(3, len(data), 4):
-                data[index] = 255
-        # GDI 返回 BGRA；PNG 使用 RGBA。
-        for index in range(0, len(data), 4):
-            data[index], data[index + 2] = data[index + 2], data[index]
+        _ensure_alpha(data)
+        _swap_bgra(data)
         return _png(width, height, bytes(data))
     finally:
         if info.hbmColor:
@@ -277,6 +291,29 @@ def _resolve_indirect(value: str) -> str:
     return ""
 
 
+def _uwp_value(key: Any, names: tuple[str, ...]) -> str:
+    import winreg
+
+    for value_name in names:
+        try:
+            value = _resolve_indirect(
+                str(winreg.QueryValueEx(key, value_name)[0] or "")
+            )
+        except OSError:
+            continue
+        if value:
+            return value
+    return ""
+
+
+def _uwp_name(key: Any) -> str:
+    return _uwp_value(key, ("ApplicationName", "ApplicationDescription"))
+
+
+def _uwp_icon(key: Any) -> str:
+    return _uwp_value(key, ("ApplicationIcon", ""))
+
+
 def _uwp_metadata(prog_id: str) -> tuple[str, str]:
     """读取 UWP 关联的显示名和图标文件（照片、电影和电视等）。"""
     if sys.platform != "win32" or not prog_id:
@@ -287,22 +324,12 @@ def _uwp_metadata(prog_id: str) -> tuple[str, str]:
     icon = ""
     for subkey in ("Application", "DefaultIcon"):
         try:
-            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\{subkey}") as key:
+            with winreg.OpenKey(
+                winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\{subkey}"
+            ) as key:
                 if subkey == "Application":
-                    for value_name in ("ApplicationName", "ApplicationDescription"):
-                        try:
-                            name = _resolve_indirect(str(winreg.QueryValueEx(key, value_name)[0] or ""))
-                        except OSError:
-                            pass
-                        if name:
-                            break
-                for value_name in ("ApplicationIcon", ""):
-                    try:
-                        icon = _resolve_indirect(str(winreg.QueryValueEx(key, value_name)[0] or ""))
-                    except OSError:
-                        icon = ""
-                    if icon:
-                        break
+                    name = _uwp_name(key)
+                icon = _uwp_icon(key)
         except OSError:
             continue
         if name and icon:
@@ -310,15 +337,7 @@ def _uwp_metadata(prog_id: str) -> tuple[str, str]:
     return name, icon
 
 
-@lru_cache(maxsize=256)
-def icon_png(path: str) -> bytes | None:
-    """返回文件默认应用的图标（PNG）；失败返回 None。"""
-    target = Path(path)
-    if not target.is_file():
-        return None
-    if target.suffix.lower() in {".exe", ".com", ".ico", ".lnk"}:
-        return _icon_from_shell(str(target))
-    app = default_app(target.suffix)
+def _app_icon(app: dict[str, str]) -> bytes | None:
     icon_file = str(app.get("icon") or "")
     if icon_file:
         icon_path = Path(icon_file)
@@ -332,6 +351,20 @@ def icon_png(path: str) -> bytes | None:
         data = _icon_from_shell(executable)
         if data:
             return data
+    return None
+
+
+@lru_cache(maxsize=256)
+def icon_png(path: str) -> bytes | None:
+    """返回文件默认应用的图标（PNG）；失败返回 None。"""
+    target = Path(path)
+    if not target.is_file():
+        return None
+    if target.suffix.lower() in {".exe", ".com", ".ico", ".lnk"}:
+        return _icon_from_shell(str(target))
+    data = _app_icon(default_app(target.suffix))
+    if data:
+        return data
     # 没有默认程序时退回资源管理器里的文件类型图标。
     return _icon_from_shell(f"floworder{target.suffix}", use_file_attributes=True)
 
@@ -350,19 +383,20 @@ def _registry_command(prog_id: str) -> str:
     return ""
 
 
+def _raw_command(text: str) -> str:
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        if end > 1:
+            return text[1:end]
+    match = re.match(r"^(.*?\.(?:exe|com|bat|cmd))(?:\s|$)", text, re.IGNORECASE)
+    return match.group(1) if match else text.split(" ", 1)[0]
+
+
 def _parse_executable(command: str) -> Path | None:
     text = str(command or "").strip()
     if not text:
         return None
-    raw = ""
-    if text.startswith('"'):
-        end = text.find('"', 1)
-        if end > 1:
-            raw = text[1:end]
-    if not raw:
-        match = re.match(r"^(.*?\.(?:exe|com|bat|cmd))(?:\s|$)", text, re.IGNORECASE)
-        raw = match.group(1) if match else text.split(" ", 1)[0]
-    raw = os.path.expandvars(raw.strip().strip('"'))
+    raw = os.path.expandvars(_raw_command(text).strip().strip('"'))
     if not raw:
         return None
     candidate = Path(raw)
@@ -374,39 +408,52 @@ def _parse_executable(command: str) -> Path | None:
         return candidate
 
 
-@lru_cache(maxsize=256)
-def default_app(suffix: str) -> dict[str, str]:
-    """读取某个后缀的默认打开程序；返回 app/executable/prog_id。"""
-    if sys.platform != "win32":
-        return {}
-    suffix = str(suffix or "").lower()
-    if not suffix.startswith("."):
-        suffix = "." + suffix
-    import winreg
-
-    prog_id = ""
+def _user_choice(winreg: Any, suffix: str) -> str:
     try:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{suffix}\UserChoice",
         ) as key:
-            prog_id = str(winreg.QueryValueEx(key, "ProgId")[0] or "")
+            return str(winreg.QueryValueEx(key, "ProgId")[0] or "")
     except OSError:
-        pass
-    if not prog_id:
-        try:
-            prog_id = str(winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, suffix) or "")
-        except OSError:
-            prog_id = ""
+        return ""
+
+
+def _prog_id(winreg: Any, suffix: str) -> str:
+    prog_id = _user_choice(winreg, suffix)
+    if prog_id:
+        return prog_id
+    try:
+        return str(winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, suffix) or "")
+    except OSError:
+        return ""
+
+
+def _command_for(winreg: Any, prog_id: str, suffix: str) -> str:
     command = _registry_command(prog_id) if prog_id else ""
-    if not command:
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_CLASSES_ROOT, rf"{suffix}\shell\open\command"
-            ) as key:
-                command = str(winreg.QueryValueEx(key, "")[0] or "")
-        except OSError:
-            command = ""
+    if command:
+        return command
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CLASSES_ROOT, rf"{suffix}\shell\open\command"
+        ) as key:
+            return str(winreg.QueryValueEx(key, "")[0] or "")
+    except OSError:
+        return ""
+
+
+@lru_cache(maxsize=256)
+def default_app(suffix: str) -> dict[str, str]:
+    """读取某个后缀的默认打开程序；返回 app/executable/prog_id。"""
+    if sys.platform != "win32":
+        return {}
+    import winreg
+
+    suffix = str(suffix or "").lower()
+    if not suffix.startswith("."):
+        suffix = "." + suffix
+    prog_id = _prog_id(winreg, suffix)
+    command = _command_for(winreg, prog_id, suffix)
     executable = _parse_executable(command)
     name = executable.name if executable else ""
     icon = ""
