@@ -73,6 +73,9 @@
         <button class="nav-item" data-view="runs">
           <svg class="icon"><use href="#i-run"></use></svg><span>运行</span>
         </button>
+        <button class="nav-item" data-view="plugin">
+          <svg class="icon"><use href="#i-grid"></use></svg><span>插件页</span>
+        </button>
         <button class="nav-item" data-view="approvals">
           <svg class="icon"><use href="#i-shield"></use></svg><span>审批</span>
         </button>
@@ -342,6 +345,26 @@
         <div id="approval-list" class="approval-list"></div>
       </section>
 
+      <!-- 插件页：第三方 HTML 只在 sandbox iframe 内运行 -->
+      <section id="view-plugin" class="view page-view hidden">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">PLUGIN TABS</span>
+            <h1>插件页</h1>
+            <p>插件提供的 HTML 在 sandbox iframe 中运行：无同源权限、无法读取宿主页面或网络。</p>
+          </div>
+          <div class="page-actions">
+            <button id="btn-refresh-plugin-ui" class="btn subtle"><svg class="icon"><use href="#i-refresh"></use></svg>刷新</button>
+          </div>
+        </div>
+        <div class="plugin-ui-layout">
+          <aside id="plugin-ui-nav" class="plugin-ui-nav"></aside>
+          <div class="plugin-ui-main">
+            <iframe id="plugin-ui-frame" class="plugin-ui-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="插件页面"></iframe>
+          </div>
+        </div>
+      </section>
+
       <!-- 设置 -->
       <section id="view-settings" class="view page-view hidden">
         <div class="page-head">
@@ -361,6 +384,7 @@
             <button class="settings-tab" data-section="automation"><svg class="icon"><use href="#i-clock"></use></svg>自动化触发</button>
             <button class="settings-tab" data-section="storage"><svg class="icon"><use href="#i-folder"></use></svg>数据与存储</button>
             <button class="settings-tab" data-section="runtime"><svg class="icon"><use href="#i-settings"></use></svg>运行与外观</button>
+            <button class="settings-tab" data-section="plugins"><svg class="icon"><use href="#i-grid"></use></svg>插件设置</button>
             <button class="settings-tab" data-section="about"><svg class="icon"><use href="#i-info"></use></svg>关于</button>
           </nav>
           <div id="settings-content" class="settings-content"></div>

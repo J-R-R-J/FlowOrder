@@ -45,6 +45,7 @@ export const api = {
   nodes: () => request('/api/nodes'),
   nodeCard: (id) => request(`/api/nodes/${encodeURIComponent(id)}/card`),
   plugins: () => request('/api/plugins'),
+  pluginTabs: () => request('/api/plugins/ui'),
   reloadPlugin: (id) => request(`/api/plugins/${encodeURIComponent(id)}/reload`, { method: 'POST' }),
   templates: () => request('/api/templates'),
   template: (id) => request(`/api/templates/${encodeURIComponent(id)}`),

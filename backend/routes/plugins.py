@@ -10,8 +10,10 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException
+from fastapi.responses import HTMLResponse
 
 from ..context import AppContext
+from ..plugin_ui import PluginUiError, csp_headers, list_ui, read_ui
 from ..util import is_valid_id, now_iso
 
 CONFIRM_DETAIL = (
@@ -89,6 +91,28 @@ def build_router(ctx: AppContext) -> APIRouter:
             "failures": ctx.loader.failures(),
             "report": ctx.loader.plugins_report(),
         }
+
+    @router.get("/api/plugins/ui")
+    def plugin_tabs() -> dict:
+        """已启用且声明 ui 权限的插件标签页/设置页；不导入插件代码。"""
+        return list_ui(ctx.loader.records.values())
+
+    @router.get("/api/plugins/{plugin_id}/ui/{kind}")
+    def plugin_ui(plugin_id: str, kind: str) -> HTMLResponse:
+        """返回插件 HTML；iframe sandbox + 严格 CSP 隔离。"""
+        _checked_id(plugin_id)
+        record = ctx.loader.records.get(plugin_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="插件不存在")
+        try:
+            page = read_ui(record, kind)
+        except PluginUiError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        return HTMLResponse(
+            content=page["html"],
+            headers=csp_headers(),
+            media_type="text/html; charset=utf-8",
+        )
 
     @router.post("/api/plugins/{plugin_id}/reload")
     def reload_plugin(plugin_id: str) -> dict:

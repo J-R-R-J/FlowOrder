@@ -181,9 +181,74 @@ export class SettingsView {
       automation: () => this.renderAutomation(),
       storage: () => this.renderStorage(),
       runtime: () => this.renderRuntime(),
+      plugins: () => this.renderPlugins(),
       about: () => this.renderAbout(),
     };
     this.root.replaceChildren((views[this.section] || views.providers)());
+  }
+
+  renderPlugins() {
+    const list = el('div', 'plugin-shadow-list');
+    const body = el('div', 'settings-stack');
+    body.append(
+      el(
+        'p',
+        'hint',
+        '第三方设置项渲染在各自的 Shadow DOM 内：插件样式被隔离，不会污染全局页面；脚本不会执行。',
+      ),
+      list,
+    );
+    void this.fillPluginSettings(list);
+    return card('插件设置', '只有显式声明 permissions:["ui"] 且已启用的插件会出现在这里。', body);
+  }
+
+  async fillPluginSettings(container) {
+    let settings = [];
+    try {
+      const data = await api.pluginTabs();
+      settings = Array.isArray(data.settings) ? data.settings : [];
+    } catch (error) {
+      container.replaceChildren(el('p', 'page-note', `读取失败：${error.message}`));
+      return;
+    }
+    if (!settings.length) {
+      container.replaceChildren(el('p', 'page-note', '当前没有插件提供设置页。'));
+      return;
+    }
+    const hosts = [];
+    for (const item of settings) {
+      const host = el('section', 'plugin-shadow-host');
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent =
+        ':host{display:block;all:initial;color:#e6e6e6;font:13px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}' +
+        ':host h3{font-size:15px;margin:0 0 8px}' +
+        ':host iframe{width:100%;height:280px;border:0;display:block;background:transparent;color-scheme:dark}';
+      shadow.append(style);
+      const title = document.createElement('h3');
+      title.textContent = item.title || '插件设置';
+      const frame = document.createElement('iframe');
+      frame.className = 'plugin-setting-frame';
+      frame.title = item.title || '插件设置';
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.src = item.url;
+      this.bindPluginFrame(frame);
+      shadow.append(title, frame);
+      hosts.push(host);
+    }
+    container.replaceChildren(...hosts);
+  }
+
+  bindPluginFrame(frame) {
+    window.addEventListener('message', (event) => {
+      if (event.source !== frame.contentWindow) return;
+      const data = event.data;
+      if (!data || data.type !== 'floworder:settings-height') return;
+      const height = Number(data.height);
+      if (!Number.isFinite(height)) return;
+      frame.style.height = `${Math.max(120, Math.min(1200, Math.round(height)))}px`;
+    });
   }
 
   async saveConfig(mutator, message = '设置已保存') {

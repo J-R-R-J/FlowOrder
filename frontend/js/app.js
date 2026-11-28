@@ -115,7 +115,7 @@ async function boot() {
   }
   updateRunButtons();
   const initial = (location.hash || '').replace('#', '');
-  if (['nodes', 'templates', 'runs', 'approvals', 'settings'].includes(initial)) showView(initial);
+  if (['nodes', 'templates', 'runs', 'plugin', 'approvals', 'settings'].includes(initial)) showView(initial);
 }
 
 function bindNavigation() {
@@ -126,20 +126,21 @@ function bindNavigation() {
   });
   document.getElementById('btn-settings')?.addEventListener('click', () => openSettings());
   document.getElementById('btn-refresh-approvals')?.addEventListener('click', () => renderApprovals());
+  document.getElementById('btn-refresh-plugin-ui')?.addEventListener('click', () => renderPluginUi());
   window.addEventListener('hashchange', () => {
     const view = (location.hash || '').replace('#', '');
-    if (['workflow', 'nodes', 'templates', 'runs', 'approvals', 'settings'].includes(view) && view !== currentView) {
+    if (['workflow', 'nodes', 'templates', 'runs', 'plugin', 'approvals', 'settings'].includes(view) && view !== currentView) {
       showView(view, { updateHash: false });
     }
   });
 }
 
 function showView(name, { updateHash = true } = {}) {
-  if (!['workflow', 'nodes', 'templates', 'runs', 'approvals', 'settings'].includes(name)) return;
+  if (!['workflow', 'nodes', 'templates', 'runs', 'plugin', 'approvals', 'settings'].includes(name)) return;
   const previous = currentView;
   currentView = name;
   document.getElementById('app').dataset.view = name;
-  for (const view of ['workflow', 'nodes', 'templates', 'runs', 'approvals', 'settings']) {
+  for (const view of ['workflow', 'nodes', 'templates', 'runs', 'plugin', 'approvals', 'settings']) {
     document.getElementById(`view-${view}`)?.classList.toggle('hidden', view !== name);
   }
   for (const item of document.querySelectorAll('.main-nav [data-view]')) {
@@ -154,9 +155,57 @@ function showView(name, { updateHash = true } = {}) {
   if (name === 'nodes') nodeLibrary?.render();
   if (name === 'templates') templatesPage?.render();
   if (name === 'runs') runsPage?.render();
+  if (name === 'plugin') renderPluginUi();
   if (name === 'approvals') renderApprovals();
   if (name === 'settings') settingsView?.show();
   if (name === 'workflow') requestAnimationFrame(() => canvas?.drawMinimap());
+}
+
+async function renderPluginUi() {
+  const nav = document.getElementById('plugin-ui-nav');
+  const frame = document.getElementById('plugin-ui-frame');
+  if (!nav || !frame) return;
+  nav.replaceChildren(approvalElement('p', 'page-note', '正在读取插件页…'));
+  let tabs = [];
+  try {
+    const data = await api.pluginTabs();
+    tabs = Array.isArray(data.tabs) ? data.tabs : [];
+  } catch (error) {
+    nav.replaceChildren(approvalElement('p', 'page-note', `读取失败：${error.message}`));
+    frame.removeAttribute('src');
+    return;
+  }
+  if (!tabs.length) {
+    nav.replaceChildren(
+      approvalElement(
+        'p',
+        'page-note',
+        '没有插件提供标签页。插件需在 manifest 声明 permissions:["ui"] 与 ui.tab.entry。',
+      ),
+    );
+    frame.removeAttribute('src');
+    return;
+  }
+  const open = (tab, button) => {
+    frame.src = tab.url;
+    for (const item of nav.querySelectorAll('button')) {
+      item.classList.toggle('active', item === button);
+    }
+  };
+  nav.replaceChildren(
+    ...tabs.map((tab) => {
+      const item = approvalElement('button', 'plugin-ui-tab', '');
+      item.type = 'button';
+      item.append(
+        approvalElement('strong', '', tab.title || '插件页'),
+        approvalElement('span', '', tab.name || tab.id),
+      );
+      item.addEventListener('click', () => open(tab, item));
+      return item;
+    }),
+  );
+  const first = nav.querySelector('button');
+  if (first) open(tabs[0], first);
 }
 
 function approvalElement(tag, className, text) {
