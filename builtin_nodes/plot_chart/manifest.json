@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "plot_chart",
+  "name": "代码绘图",
+  "description": "用受限的 matplotlib 代码生成 png/jpg/svg 图表。用户代码在独立 Worker 进程中运行，经过 AST 模块白名单、内置函数白名单、双下划线访问拦截、画布像素熔断、输出大小熔断与超时强杀；输出固定写入 outputs/ 目录。",
+  "category": "文档",
+  "icon": "📈",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "PlotChartNode",
+  "input_ports": [
+    {"name": "trigger", "type": "any", "label": "触发"},
+    {"name": "code", "type": "string", "label": "代码"},
+    {"name": "image_format", "type": "string", "label": "图片格式"},
+    {"name": "fig_params", "type": "json", "label": "图表参数"}
+  ],
+  "output_ports": [
+    {"name": "image_file", "type": "string", "label": "图片路径"},
+    {"name": "status", "type": "boolean", "label": "状态"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "code": {
+        "type": "string",
+        "title": "绘图代码",
+        "format": "textarea",
+        "description": "可使用 plt、np、FIG_PARAMS、OUTPUT_PATH；只能 import matplotlib/numpy，禁用 open/eval/exec 等内建与双下划线访问。",
+        "default": "import matplotlib.pyplot as plt\nimport numpy as np\n\nx = np.linspace(0, 2 * np.pi, 200)\nplt.figure(figsize=(FIG_PARAMS[\"width\"], FIG_PARAMS[\"height\"]))\nplt.plot(x, np.sin(x), label=\"sin(x)\")\nplt.plot(x, np.cos(x), label=\"cos(x)\")\nplt.title(\"示例图表\")\nplt.xlabel(\"x\")\nplt.ylabel(\"y\")\nplt.grid(True, alpha=0.3)\nplt.legend()\n"
+      },
+      "image_format": {
+        "type": "string",
+        "title": "图片格式",
+        "enum": ["png", "jpg", "svg"],
+        "default": "png"
+      },
+      "fig_params": {
+        "type": "string",
+        "title": "图表参数（JSON）",
+        "description": "JSON 对象，字段 dpi/width/height；width*height*dpi*dpi 不能超过最大像素数。",
+        "default": "{\"dpi\":150,\"width\":8,\"height\":6}"
+      },
+      "timeout": {
+        "type": "integer",
+        "title": "超时（秒）",
+        "default": 15,
+        "minimum": 1,
+        "maximum": 120
+      },
+      "max_pixels": {
+        "type": "integer",
+        "title": "最大像素数",
+        "description": "画布像素熔断阈值，默认 5000 万。",
+        "default": 50000000,
+        "minimum": 1
+      },
+      "max_output_mb": {
+        "type": "number",
+        "title": "最大输出（MB）",
+        "description": "生成的图片超过该大小会被删除并报错。",
+        "default": 50,
+        "minimum": 0.001
+      }
+    }
+  },
+  "requires": {
+    "python": ">=3.11",
+    "modules": ["matplotlib", "numpy"]
+  }
+}
