@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "study_workflow",
+  "name": "学习工作流（多图多文件 → MD/DOCX/PDF）",
+  "description": "固定结构的学习资料整理流程：stu.md（运行时由用户提供）+ .enbx 课件 + 多张图片 → 审题/立意/素材/提纲 → 同时输出 Markdown、DOCX、PDF。运行前在变量的 stu_path / enbx_path / image1 / image2 中填真实路径；stu.md 内容不内置，.enbx 解析失败会自动降级为空文本。",
+  "variables": {
+    "stu_path": "",
+    "enbx_path": "",
+    "image1": "",
+    "image2": ""
+  },
+  "nodes": [
+    {"id": "start", "type": "start", "label": "开始", "params": {"payload": "{}"}, "x": 60, "y": 320},
+    {"id": "stu", "type": "file_upload", "label": "学生笔记 stu.md", "params": {"path": "{{vars.stu_path}}", "mode": "text", "max_mb": 5, "preview_chars": 120000}, "x": 300, "y": 120},
+    {"id": "enbx", "type": "document_loader", "label": ".enbx 课件", "params": {"path": "{{vars.enbx_path}}", "max_chars": 200000}, "x": 300, "y": 300},
+    {"id": "img1", "type": "file_upload", "label": "图片 1", "params": {"path": "{{vars.image1}}", "mode": "auto", "max_mb": 10}, "x": 300, "y": 500},
+    {"id": "img2", "type": "file_upload", "label": "图片 2", "params": {"path": "{{vars.image2}}", "mode": "auto", "max_mb": 10}, "x": 300, "y": 660},
+    {"id": "vision1", "type": "vision_to_text", "label": "图片理解 1", "params": {"prompt": "请逐条提取这张学习资料图片中的文字、公式、图表信息，按原文顺序输出，不要编造。"}, "x": 560, "y": 500},
+    {"id": "vision2", "type": "vision_to_text", "label": "图片理解 2", "params": {"prompt": "请逐条提取这张学习资料图片中的文字、公式、图表信息，按原文顺序输出，不要编造。"}, "x": 560, "y": 660},
+    {"id": "merge", "type": "merge", "label": "汇总素材", "params": {"mode": "object", "include_source_key": true}, "x": 820, "y": 320},
+    {"id": "prompt", "type": "prompt_template", "label": "固定结构提示词", "params": {"role": "你是高中学习助手，只依据用户提供的材料作答，材料不足时明确写“材料未提供”。", "template": "下面是学生提供的学习材料（stu.md 原文、.enbx 课件解析文本、图片理解结果）：\n\n{{input}}\n\n请严格按以下 Markdown 结构输出，不要增删一级标题：\n# 课题\n## 一、审题\n## 二、立意\n## 三、核心知识与方法\n## 四、素材与论据\n## 五、结构提纲\n## 六、易错点与自测\n", "append_input": false}, "x": 1080, "y": 320},
+    {"id": "chat", "type": "chat_llm", "label": "生成学习笔记", "params": {"temperature": 0.2, "max_tokens": 4096}, "x": 1340, "y": 320},
+    {"id": "md", "type": "doc_output", "label": "输出 Markdown", "params": {"output_format": "MD", "output_name": "study_notes", "safe_mode": true}, "x": 1620, "y": 160},
+    {"id": "docx", "type": "doc_output", "label": "输出 DOCX", "params": {"output_format": "DOCX", "output_name": "study_notes", "safe_mode": true}, "x": 1620, "y": 360},
+    {"id": "pdf", "type": "doc_output", "label": "输出 PDF", "params": {"output_format": "PDF", "output_name": "study_notes", "safe_mode": true}, "x": 1620, "y": 560},
+    {"id": "end", "type": "end", "label": "完成", "params": {}, "x": 1900, "y": 360}
+  ],
+  "edges": [
+    {"id": "e-start-stu", "source": "start", "target": "stu", "source_port": "trigger", "target_port": "input"},
+    {"id": "e-start-enbx", "source": "start", "target": "enbx", "source_port": "trigger", "target_port": "input"},
+    {"id": "e-start-img1", "source": "start", "target": "img1", "source_port": "trigger", "target_port": "input"},
+    {"id": "e-start-img2", "source": "start", "target": "img2", "source_port": "trigger", "target_port": "input"},
+    {"id": "e-stu-merge", "source": "stu", "target": "merge", "source_port": "file", "target_port": "input"},
+    {"id": "e-enbx-merge", "source": "enbx", "target": "merge", "source_port": "text", "target_port": "input"},
+    {"id": "e-img1-vision", "source": "img1", "target": "vision1", "source_port": "file", "target_port": "image"},
+    {"id": "e-img2-vision", "source": "img2", "target": "vision2", "source_port": "file", "target_port": "image"},
+    {"id": "e-vision1-merge", "source": "vision1", "target": "merge", "source_port": "text", "target_port": "input"},
+    {"id": "e-vision2-merge", "source": "vision2", "target": "merge", "source_port": "text", "target_port": "input"},
+    {"id": "e-merge-prompt", "source": "merge", "target": "prompt", "source_port": "merged", "target_port": "input"},
+    {"id": "e-prompt-chat", "source": "prompt", "target": "chat", "source_port": "messages", "target_port": "messages"},
+    {"id": "e-chat-md", "source": "chat", "target": "md", "source_port": "text", "target_port": "md_content"},
+    {"id": "e-chat-docx", "source": "chat", "target": "docx", "source_port": "text", "target_port": "md_content"},
+    {"id": "e-chat-pdf", "source": "chat", "target": "pdf", "source_port": "text", "target_port": "md_content"},
+    {"id": "e-md-end", "source": "md", "target": "end", "source_port": "file_path", "target_port": "input"},
+    {"id": "e-docx-end", "source": "docx", "target": "end", "source_port": "file_path", "target_port": "input"},
+    {"id": "e-pdf-end", "source": "pdf", "target": "end", "source_port": "file_path", "target_port": "input"}
+  ]
+}
