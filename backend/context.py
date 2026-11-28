@@ -34,6 +34,7 @@ class AppContext:
     watcher: Any = None
     active_port: int = 0
     approvals: Any = None
+    security: Any = None
 
     @property
     def frontend_dir(self) -> Path:

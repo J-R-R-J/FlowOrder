@@ -73,11 +73,11 @@ def _build_context(config, paths, version: str):
     from backend.executor.service import RunService
     from backend.executor.state import RunStore
     from backend.loader import PluginLoader
-    from backend.providers import provider_env_mapping
+    from backend.providers import get_provider, provider_env_mapping, resolve_api_key
     from backend.registry import NodeRegistry
     from backend.secrets import SecretStore
     from backend.templates_store import TemplateStore
-    from backend.tools import ApprovalGate
+    from backend.tools import ApprovalGate, AutoApprover, SecurityService
     from backend.triggers import TriggerService
     from backend.ws.manager import ConnectionManager
 
@@ -110,12 +110,26 @@ def _build_context(config, paths, version: str):
     runs = RunStore(config.executor.max_runs, config.executor.log_limit)
     templates = TemplateStore(builtin_templates_dir(), paths.templates_dir)
     approvals = ApprovalGate()
+
+    def _deepseek_key() -> str:
+        try:
+            return resolve_api_key(get_provider("deepseek"), secrets)
+        except Exception:  # noqa: BLE001 - 没有 Key 时自动审批降级为人工
+            return ""
+
+    security = SecurityService(
+        approvals,
+        config_provider=lambda: config.security,
+        workspace_root=paths.root,
+        approver=AutoApprover(key=_deepseek_key),
+    )
     services = {
         "config": config,
         "secrets": secrets,
         "paths": paths,
         "templates": templates,
         "approvals": approvals,
+        "security": security,
     }
     service = RunService(
         registry=registry,
@@ -147,6 +161,7 @@ def _build_context(config, paths, version: str):
         triggers=trigger_service,
         version=version,
         approvals=approvals,
+        security=security,
     )
 
 

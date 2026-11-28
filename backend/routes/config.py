@@ -36,6 +36,7 @@ def build_router(ctx: AppContext) -> APIRouter:
         ctx.config.network = candidate.network
         ctx.config.agent = candidate.agent
         ctx.config.automation = candidate.automation
+        ctx.config.security = candidate.security
         ctx.config.server = candidate.server
         ctx.config.ui = candidate.ui
         ctx.config.dev_mode = candidate.dev_mode
@@ -45,7 +46,7 @@ def build_router(ctx: AppContext) -> APIRouter:
             "ok": True,
             "restart_required": True,
             "storage_applied": True,
-            "applied": ["storage", "network", "agent", "automation"],
+            "applied": ["storage", "network", "agent", "automation", "security"],
             "restart_fields": ["server.port", "server.port_mode", "ui.width", "ui.height", "dev_mode"],
             "config": candidate.model_dump(),
             "config_path": str(ctx.paths.config_path),

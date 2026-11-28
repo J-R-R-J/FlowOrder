@@ -60,7 +60,12 @@ def _build_runtime(
     )
     gate = services.get("approvals") or ApprovalGate()
     return ToolRuntime(
-        policy, gate, paths=paths, subagent=subagent, workflow=workflow
+        policy,
+        gate,
+        paths=paths,
+        subagent=subagent,
+        workflow=workflow,
+        security=services.get("security"),
     ), gate
 
 
@@ -271,10 +276,14 @@ class AgentToolsNode(BaseNode):
         arguments: dict[str, Any],
         gate: ApprovalGate,
         context: Any,
+        security: Any = None,
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         approved = str(self.params.get("approval_id") or "").strip()
         if tool_name == "run_command" and approved and not arguments.get("approval_id"):
             arguments = {**arguments, "approval_id": approved}
+        if security is not None:
+            # 安全服务统一判定审批；这里只回填用户手动填写的审批 ID。
+            return arguments, None
         if tool_name != "run_command" or arguments.get("approval_id"):
             return arguments, None
         request = gate.request(
@@ -297,10 +306,17 @@ class AgentToolsNode(BaseNode):
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """执行一次工具调用；需要审批时返回 (None, 审批信息)。"""
         self._sub_tokens = 0
-        arguments, approval = self._approval_for(tool_name, arguments, gate, context)
+        arguments, approval = self._approval_for(
+            tool_name, arguments, gate, context, runtime.get_security()
+        )
         if approval is not None:
             return None, approval
         outcome = runtime.call(tool_name, arguments)
+        if outcome.get("code") == "approval_required":
+            pending = outcome.get("approval_required")
+            if pending:
+                context.log("", f"Agent 需要审批：{pending.get('id', '')}", "warning")
+                return None, pending
         if tool_name == "subagent" and outcome.get("ok"):
             sub_usage = (outcome.get("result") or {}).get("usage") or {}
             self._sub_tokens = int(sub_usage.get("total_tokens") or 0)

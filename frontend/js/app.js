@@ -20,6 +20,7 @@ let ws = null;
 let lastRunStatus = '';
 let lastConnection = '';
 let currentView = 'workflow';
+let securityState = null;
 
 const wsStatus = document.getElementById('ws-status');
 const wsLabel = document.getElementById('ws-label');
@@ -92,6 +93,8 @@ async function boot() {
   bindCanvasDrop();
   bindKeyboard();
   bindStoreEvents();
+  document.getElementById('btn-exit-bypass')?.addEventListener('click', () => exitBypass());
+  api.security().then(applySecurityState).catch(() => {});
   await loadBootstrap();
 
   ws = new WSClient({
@@ -166,6 +169,7 @@ function approvalElement(tag, className, text) {
 async function renderApprovals() {
   const list = document.getElementById('approval-list');
   if (!list) return;
+  await renderSecurityPanel();
   list.replaceChildren(approvalElement('p', 'page-note', '正在读取审批…'));
   let pending = [];
   try {
@@ -189,6 +193,8 @@ async function renderApprovals() {
         approvalElement('strong', '', item.tool || '工具'),
         approvalElement('span', 'node-chip', item.status || 'pending'),
       );
+      if (item.risk === 'high') head.append(approvalElement('span', 'node-chip danger', '高危'));
+      if (item.kind === 'escalation') head.append(approvalElement('span', 'node-chip', '越权申请'));
       const summary = approvalElement('p', 'approval-summary', item.summary || '无说明');
       const args = approvalElement(
         'pre',
@@ -239,10 +245,154 @@ async function renderApprovals() {
         }
       });
       actions.append(approve, deny, copy);
+      if (
+        securityState?.permission_level === 'full' &&
+        !securityState?.bypass?.active &&
+        (item.risk === 'high' || item.kind === 'escalation')
+      ) {
+        const insist = approvalElement('button', 'btn danger small', '坚持完全权限');
+        insist.type = 'button';
+        insist.title = '跳过人工审批，直接执行全部操作';
+        insist.addEventListener('click', () => {
+          const command = item.command_full || JSON.stringify(item.arguments || {}, null, 2);
+          requestBypass(command).catch((error) => notify(error.message, 'error'));
+        });
+        actions.append(insist);
+      }
       card.append(head, summary, args, meta, actions);
       return card;
     }),
   );
+}
+
+function applySecurityState(state) {
+  securityState = state || null;
+  const banner = document.getElementById('bypass-banner');
+  const text = document.getElementById('bypass-banner-text');
+  const active = Boolean(state?.bypass?.active);
+  banner?.classList.toggle('hidden', !active);
+  if (text && active) {
+    text.textContent =
+      `原因：${state.bypass.reason || '用户坚持完全权限'} · 人工审批已跳过；` +
+      '后端仍执行白名单校验，单次命令最长 60 秒。';
+  }
+}
+
+async function requestBypass(command = '') {
+  const detail = [
+    '豁免模式会跳过人工审批，Agent 的多步操作将直接执行，直至你退出、切换工作流或重启程序。',
+    '后端仍会强制校验命令白名单与 AST，单次命令最长 60 秒，所有操作写入审计。',
+    command ? `\n即将放行的操作：\n${String(command).slice(0, 800)}` : '',
+    '\n确认开启？',
+  ].join('\n');
+  const ok = await panels.confirm('坚持完全权限（高风险）', detail, {
+    confirmText: '我已知晓风险，开启豁免',
+    danger: true,
+  });
+  if (!ok) return;
+  const data = await api.activateBypass('用户坚持完全权限', String(command || '').slice(0, 2000));
+  applySecurityState(data.state);
+  notify('豁免模式已开启：切换工作流或重启后自动失效', 'warning');
+  renderApprovals();
+}
+
+async function exitBypass() {
+  try {
+    const data = await api.clearBypass();
+    applySecurityState(data.state);
+    notify('已退出豁免模式', 'info');
+    renderApprovals();
+  } catch (error) {
+    notify(error.message, 'error');
+  }
+}
+
+function securityButton(label, detail, active, onClick) {
+  const btn = approvalElement('button', `security-option${active ? ' active' : ''}`, '');
+  btn.type = 'button';
+  btn.append(approvalElement('strong', '', label), approvalElement('span', '', detail));
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function securityDirs(state) {
+  const wrap = approvalElement('div', 'security-dirs');
+  const label = approvalElement('label', '', '可写目录（每行一个，仅「指定目录修改」生效）');
+  const area = document.createElement('textarea');
+  area.rows = 3;
+  area.value = (state.allowed_write_dirs || []).join('\n');
+  area.placeholder = '例如：J:/Agent_Workspace/FlowOrder/outputs';
+  const save = approvalElement('button', 'btn subtle small', '保存可写目录');
+  save.type = 'button';
+  save.addEventListener('click', async () => {
+    const dirs = area.value
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 32);
+    try {
+      const data = await api.saveSecurity({ allowed_write_dirs: dirs });
+      applySecurityState(data.state);
+      notify('可写目录已保存', 'success');
+    } catch (error) {
+      notify(error.message, 'error');
+    }
+  });
+  wrap.append(label, area, save);
+  if (state.bypass?.active) {
+    const off = approvalElement('button', 'btn danger small', '退出豁免模式');
+    off.type = 'button';
+    off.addEventListener('click', () => exitBypass());
+    wrap.append(off);
+  }
+  return wrap;
+}
+
+async function renderSecurityPanel() {
+  const root = document.getElementById('security-panel');
+  if (!root) return;
+  let state;
+  try {
+    state = await api.security();
+  } catch (error) {
+    root.replaceChildren(approvalElement('p', 'page-note', `安全设置读取失败：${error.message}`));
+    return;
+  }
+  applySecurityState(state);
+  const head = approvalElement('div', 'security-head');
+  head.append(
+    approvalElement('strong', '', '权限等级 × 审批方式'),
+    approvalElement('span', 'page-note', `工作区：${state.workspace_root || ''}`),
+  );
+  const levels = approvalElement('div', 'security-grid');
+  for (const level of state.matrix?.levels || []) {
+    levels.append(
+      securityButton(level.label, level.detail, level.value === state.permission_level, async () => {
+        try {
+          const data = await api.saveSecurity({ permission_level: level.value });
+          applySecurityState(data.state);
+          renderApprovals();
+        } catch (error) {
+          notify(error.message, 'error');
+        }
+      }),
+    );
+  }
+  const modes = approvalElement('div', 'security-grid two');
+  for (const mode of state.matrix?.modes || []) {
+    modes.append(
+      securityButton(mode.label, mode.detail, mode.value === state.approval_mode, async () => {
+        try {
+          const data = await api.saveSecurity({ approval_mode: mode.value });
+          applySecurityState(data.state);
+          renderApprovals();
+        } catch (error) {
+          notify(error.message, 'error');
+        }
+      }),
+    );
+  }
+  root.replaceChildren(head, levels, modes, securityDirs(state));
 }
 
 function openSettings(section = 'providers') {  if (currentView === 'settings' && settingsView?.section === section) return;
@@ -549,6 +699,12 @@ async function loadTemplateById(id, { skipConfirm = false, silent = false } = {}
   const response = await api.template(id);
   store.loadTemplate(response.template);
   localStorage.setItem('floworder.lastTemplate', id);
+  if (securityState?.bypass?.active) {
+    api
+      .clearBypass()
+      .then((data) => applySecurityState(data.state))
+      .catch(() => {});
+  }
   panels.renderAll();
   requestAnimationFrame(() => canvas.fitView());
   if (!silent) notify(`已打开：${response.template.name}`, 'info');

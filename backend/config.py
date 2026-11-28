@@ -101,6 +101,19 @@ class AgentConfig(BaseModel):
     router_timeout: float = Field(default=8.0, ge=1.0, le=120.0)
 
 
+class SecurityConfig(BaseModel):
+    """Agent 工具的权限等级与审批方式；豁免模式不落盘。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    permission_level: Literal["read_only", "scoped_write", "full"] = "read_only"
+    approval_mode: Literal["human", "auto_ai"] = "human"
+    allowed_write_dirs: list[str] = Field(default_factory=list, max_length=32)
+    auto_provider: str = "deepseek"
+    auto_model: str = "deepseek-chat"
+
+
+
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -112,6 +125,7 @@ class AppConfig(BaseModel):
     network: NetworkConfig = Field(default_factory=NetworkConfig)
     automation: AutomationConfig = Field(default_factory=AutomationConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
+    security: SecurityConfig = Field(default_factory=SecurityConfig)
     dev_mode: bool = False
 
 

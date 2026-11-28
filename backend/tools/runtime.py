@@ -2,11 +2,15 @@
 
 模型输出一律视为不可信输入：这里只接受 JSON 对象参数，按工具做类型
 与长度校验，拒绝未知字段形式，并在调用前后写审计。
+
+权限矩阵（``SecurityService``）在分派前判定 allow / ask / deny；审批按
+「工具 + 参数指纹」一次性消费，豁免模式只跳过审批，不跳过白名单。
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..audit import record
@@ -14,11 +18,15 @@ from ..config import AppPaths
 from .approval import ApprovalGate
 from .command import run_command
 from .files import glob_files, grep_files, read_file
+from .permissions import ApprovalMode, Decision, Risk
 from .policy import ToolDenied, ToolPolicy
+from .security import BYPASS_MAX_SECONDS, SecurityService
 from .write import edit_file, write_file
 
 SubagentHandler = Callable[[str, str], dict[str, Any]]
 WorkflowHandler = Callable[[str, dict[str, Any]], dict[str, Any]]
+MAX_SECONDS = 300.0
+
 
 def _schema(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {
@@ -123,6 +131,16 @@ _SPECS: dict[str, dict[str, Any]] = {
 }
 
 
+@dataclass
+class _Prepared:
+    """审批阶段的结果：可继续执行、或返回需要审批 / 被拒绝。"""
+
+    args: dict[str, Any]
+    extra: dict[str, Any] = field(default_factory=dict)
+    error: str = ""
+    approval: dict[str, Any] | None = None
+
+
 class ToolRuntime:
     def __init__(
         self,
@@ -132,12 +150,14 @@ class ToolRuntime:
         paths: AppPaths | None = None,
         subagent: SubagentHandler | None = None,
         workflow: WorkflowHandler | None = None,
+        security: SecurityService | None = None,
     ) -> None:
         self.policy = policy
         self.approval = approval
         self.paths = paths
         self.subagent = subagent
         self.workflow = workflow
+        self.security = security
 
     def catalog(self) -> list[dict[str, Any]]:
         return [
@@ -148,12 +168,19 @@ class ToolRuntime:
             and (name != "workflow" or self.workflow is not None)
         ]
 
+    # ---- 入口 -----------------------------------------------------
     def call(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = arguments or {}
         if not isinstance(args, dict):
             return {"ok": False, "error": "工具参数必须是 JSON 对象"}
+        args = dict(args)
         try:
             self.policy.require(name)
+            prepared = self._authorize(name, args)
+            if prepared.error:
+                self._audit(name, args, "denied", prepared.extra)
+                return self._blocked(prepared)
+            args = prepared.args
             result = self._dispatch(name, args)
         except ToolDenied as exc:
             self._audit(name, args, "denied", {"error": str(exc)})
@@ -161,9 +188,174 @@ class ToolRuntime:
         except (TypeError, ValueError, OSError) as exc:
             self._audit(name, args, "error", {"error": str(exc)[:300]})
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-        self._audit(name, args, "ok", self._detail(name, result))
+        self._audit(name, args, "ok", {**self._detail(name, result), **prepared.extra})
         return {"ok": True, "result": result}
 
+    @staticmethod
+    def _blocked(prepared: _Prepared) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "ok": False,
+            "error": prepared.error,
+            "code": prepared.extra.get("code", "permission_denied"),
+        }
+        if prepared.approval is not None:
+            payload["approval_required"] = prepared.approval
+        return payload
+
+    # ---- 授权 -----------------------------------------------------
+    def get_security(self) -> SecurityService | None:
+        return self.security
+
+    def _authorize(self, name: str, args: dict[str, Any]) -> _Prepared:
+        if self.security is None:
+            return _Prepared(args)
+        decision = self.security.evaluate(name, args, self.policy.resolve)
+        if decision.action == "deny":
+            return _Prepared(
+                args,
+                extra={"code": "permission_denied", "decision": "deny", "error": decision.reason},
+                error=decision.reason,
+            )
+        if decision.action != "ask":
+            return _Prepared(
+                args,
+                extra={"decision": "allow", "risk": decision.risk.value},
+            )
+        prepared = self._needs_approval(name, args, decision)
+        if prepared.error:
+            prepared.extra.setdefault("code", "approval_required")
+            prepared.extra.setdefault("decision", "ask")
+            prepared.extra.setdefault("error", prepared.error)
+        return prepared
+
+    def _needs_approval(
+        self, name: str, args: dict[str, Any], decision: Decision
+    ) -> _Prepared:
+        service = self.security
+        assert service is not None
+        explicit = str(args.get("approval_id") or "").strip()
+        if explicit:
+            item = self.approval.get(explicit)
+            if item is not None and item.status == "approved" and item.tool == name:
+                return self._take(name, args, item.id)
+        found = self.approval.find_approved(name, args)
+        if found is not None:
+            return self._take(name, args, found.id)
+        if service.bypass_active():
+            return self._bypass(name, args, decision)
+        if self._auto_enabled(decision):
+            prepared = self._auto(name, args, decision)
+            if prepared is not None:
+                return prepared
+        item = self.approval.request(
+            name,
+            decision.reason,
+            args,
+            kind="escalation" if decision.risk is Risk.HIGH else "tool",
+            risk=decision.risk.value,
+            scope=service.settings().level.value,
+        )
+        return _Prepared(
+            args,
+            extra={"decision": "ask", "approval_id": item.id, "risk": decision.risk.value},
+            error=f"{decision.reason}（审批 ID：{item.id}）",
+            approval=item.public(),
+        )
+
+    def _auto_enabled(self, decision: Decision) -> bool:
+        service = self.security
+        if service is None:
+            return False
+        return (
+            decision.auto_allowed
+            and service.settings().mode is ApprovalMode.AUTO_AI
+        )
+
+    def _auto(
+        self, name: str, args: dict[str, Any], decision: Decision
+    ) -> _Prepared | None:
+        service = self.security
+        assert service is not None
+        review = service.review(name, args, decision)
+        if not review.approved:
+            return None
+        item = self.approval.request(
+            name,
+            f"自动审批：{review.reason}",
+            args,
+            kind="auto",
+            risk=decision.risk.value,
+            scope="auto_ai",
+        )
+        if not self.approval.approve(item.id, by="ai"):
+            return None
+        return self._take(
+            name,
+            args,
+            item.id,
+            extra={
+                "decision": "auto",
+                "auto_reason": review.reason,
+                "auto_cost_usd": review.cost_usd,
+            },
+        )
+
+    def _take(
+        self,
+        name: str,
+        args: dict[str, Any],
+        approval_id: str,
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> _Prepared:
+        base = {"decision": "approved", "approval_id": approval_id, **(extra or {})}
+        if name == "run_command":
+            return _Prepared({**args, "approval_id": approval_id}, extra=base)
+        if not self.approval.consume(approval_id, tool=name, arguments=args):
+            return _Prepared(args, extra=base, error="审批已被使用或参数不匹配")
+        return _Prepared(args, extra=base)
+
+    def _bypass(self, name: str, args: dict[str, Any], decision: Decision) -> _Prepared:
+        service = self.security
+        assert service is not None
+        bypass = service.bypass_snapshot()
+        extra = {
+            "decision": "bypass",
+            "risk": decision.risk.value,
+            "bypass_reason": bypass.get("reason", ""),
+            "command_full": self._command_full(name, args),
+            "user_confirmed_at": bypass.get("confirmed_at", 0.0),
+        }
+        if name != "run_command":
+            item = self.approval.request(
+                name, "豁免模式直接执行", args, kind="bypass", risk=decision.risk.value
+            )
+            self.approval.approve(item.id, by="bypass")
+            self.approval.consume(item.id, tool=name, arguments=args)
+            return _Prepared(args, extra={**extra, "approval_id": item.id})
+        args = {**args, "timeout": _clamp(args.get("timeout"), BYPASS_MAX_SECONDS)}
+        item = self.approval.request(
+            name,
+            "豁免模式直接执行",
+            args,
+            kind="bypass",
+            risk=decision.risk.value,
+            meta={"bypass_reason": extra["bypass_reason"]},
+        )
+        self.approval.approve(item.id, by="bypass")
+        args = {**args, "approval_id": item.id}
+        return _Prepared(args, extra={**extra, "approval_id": item.id})
+
+    @staticmethod
+    def _command_full(name: str, args: dict[str, Any]) -> str:
+        if name != "run_command":
+            return ""
+        parts = [str(args.get("executable") or "")] + [
+            str(item) for item in (args.get("arguments") or [])
+        ]
+        return " ".join(parts)[:2000]
+
+    # ---- 分派 -----------------------------------------------------
     def _dispatch(self, name: str, args: dict[str, Any]) -> Any:
         if name in {"read_file", "glob", "grep"}:
             return self._dispatch_read(name, args)
@@ -257,9 +449,7 @@ class ToolRuntime:
     def _detail(name: str, result: Any) -> dict[str, Any]:
         if not isinstance(result, dict):
             return {}
-        if name == "read_file":
-            return {"path": result.get("path"), "bytes": result.get("bytes")}
-        if name in {"write_file", "edit_file"}:
+        if name in {"read_file", "write_file", "edit_file"}:
             return {"path": result.get("path"), "bytes": result.get("bytes")}
         if name in {"glob", "grep"}:
             return {"count": result.get("count")}
@@ -296,6 +486,14 @@ class ToolRuntime:
             outcome=outcome,
             detail=detail,
         )
+
+
+def _clamp(value: Any, limit: float) -> float:
+    try:
+        seconds = float(value if value is not None else limit)
+    except (TypeError, ValueError):
+        seconds = limit
+    return max(1.0, min(seconds, float(limit)))
 
 
 def _int(value: Any) -> int | None:

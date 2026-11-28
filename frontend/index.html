@@ -45,6 +45,12 @@
   </svg>
 
   <div id="app" class="app-shell" data-view="workflow">
+    <div id="bypass-banner" class="bypass-banner hidden" role="alert">
+      <svg class="icon"><use href="#i-alert"></use></svg>
+      <strong>豁免模式已开启</strong>
+      <span id="bypass-banner-text">人工审批已跳过；后端仍执行白名单校验，单次命令最长 60 秒。</span>
+      <button id="btn-exit-bypass" class="btn danger small" type="button">退出豁免</button>
+    </div>
     <header class="topbar">
       <div class="brand" title="流序 FlowOrder">
         <span class="brand-rule" aria-hidden="true"></span>
@@ -332,6 +338,7 @@
             <button id="btn-refresh-approvals" class="btn subtle"><svg class="icon"><use href="#i-refresh"></use></svg>刷新</button>
           </div>
         </div>
+        <div id="security-panel" class="security-panel"></div>
         <div id="approval-list" class="approval-list"></div>
       </section>
 

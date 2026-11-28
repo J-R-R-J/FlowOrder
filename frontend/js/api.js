@@ -57,6 +57,14 @@ export const api = {
   approvals: () => request('/api/tools/approvals'),
   approveTool: (id) => request(`/api/tools/approvals/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
   denyTool: (id) => request(`/api/tools/approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }),
+  security: () => request('/api/security'),
+  saveSecurity: (payload) => request('/api/security/settings', { method: 'POST', body: payload }),
+  activateBypass: (reason, commandFull = '') =>
+    request('/api/security/bypass', {
+      method: 'POST',
+      body: { reason, command_full: commandFull, confirm: true },
+    }),
+  clearBypass: () => request('/api/security/bypass', { method: 'DELETE' }),
   config: () => request('/api/config'),
   saveConfig: (config) => request('/api/config', { method: 'POST', body: config }),
   storage: () => request('/api/storage'),

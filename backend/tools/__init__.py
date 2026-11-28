@@ -9,20 +9,30 @@
 """
 
 from .approval import ApprovalGate, ApprovalRequest
+from .auto_approve import AutoApprover, Review
 from .command import run_command
 from .files import glob_files, grep_files, read_file
+from .permissions import ApprovalMode, Decision, PermissionLevel, evaluate
 from .policy import ToolDenied, ToolPolicy
 from .runtime import ToolRuntime
+from .security import SecurityService
 from .skills import list_skills, read_skill
 from .write import edit_file, write_file
 
 __all__ = [
     "ApprovalGate",
+    "ApprovalMode",
     "ApprovalRequest",
+    "AutoApprover",
+    "Decision",
+    "PermissionLevel",
+    "Review",
+    "SecurityService",
     "ToolDenied",
     "ToolPolicy",
     "ToolRuntime",
     "edit_file",
+    "evaluate",
     "glob_files",
     "grep_files",
     "list_skills",
