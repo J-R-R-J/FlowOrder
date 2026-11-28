@@ -1,22 +1,23 @@
 {
   "id": "window_focus",
-  "name": "窗口聚焦（计划）",
-  "description": "按标题查找窗口并生成聚焦计划；默认关闭，真实聚焦尚未启用，只返回 dry-run 计划。",
+  "name": "窗口聚焦",
+  "description": "按标题与进程路径白名单聚焦当前会话窗口；默认只生成计划，真实执行只调用 SetForegroundWindow，绝不注入键鼠。",
   "category": "工具",
   "icon": "◎",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "entry": "main.py",
   "entry_class": "WindowFocusNode",
   "input_ports": [{"name": "input", "type": "any", "label": "触发"}],
   "output_ports": [
     {"name": "window", "type": "dict", "label": "窗口"},
     {"name": "plan", "type": "dict", "label": "执行计划"},
-    {"name": "status", "type": "boolean", "label": "找到窗口"}
+    {"name": "status", "type": "boolean", "label": "是否成功"}
   ],
   "params_schema": {
     "type": "object",
     "properties": {
       "title": {"type": "string", "title": "窗口标题包含", "default": ""},
+      "process": {"type": "string", "title": "允许的进程路径（逗号分隔）", "default": "", "description": "例如 notepad.exe 或 C:/Windows/System32/notepad.exe；留空则拒绝执行。"},
       "enabled": {"type": "boolean", "title": "显式启用（默认关闭）", "default": false},
       "dry_run": {"type": "boolean", "title": "只生成计划", "default": true}
     }

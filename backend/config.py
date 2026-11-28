@@ -113,6 +113,14 @@ class SecurityConfig(BaseModel):
     auto_model: str = "deepseek-chat"
 
 
+class DesktopConfig(BaseModel):
+    """桌面自动化：默认关闭，急停热键始终注册。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    estop_hotkey: str = "ctrl+alt+shift+f12"
+
+
 
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -126,6 +134,7 @@ class AppConfig(BaseModel):
     automation: AutomationConfig = Field(default_factory=AutomationConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
+    desktop: DesktopConfig = Field(default_factory=DesktopConfig)
     dev_mode: bool = False
 
 

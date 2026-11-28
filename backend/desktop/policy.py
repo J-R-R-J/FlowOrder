@@ -19,6 +19,8 @@ class DesktopPolicy:
     allow_capture: bool = False
     dry_run: bool = True
     allowed_titles: tuple[str, ...] = ()
+    allowed_processes: tuple[str, ...] = ()
+    current_session_only: bool = True
     max_text_chars: int = 2000
     max_actions: int = 20
     max_coordinate: int = 10000
@@ -43,3 +45,16 @@ class DesktopPolicy:
             return True
         lowered = str(title).lower()
         return any(item.lower() in lowered for item in self.allowed_titles)
+
+    def process_allowed(self, path: str) -> bool:
+        if not self.allowed_processes:
+            return False
+        text = str(path or "").replace("/", "\\").lower()
+        if not text:
+            return False
+        return any(
+            text == str(item).replace("/", "\\").lower()
+            or text.endswith("\\" + str(item).replace("/", "\\").lower())
+            for item in self.allowed_processes
+            if str(item).strip()
+        )

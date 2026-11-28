@@ -26,6 +26,11 @@ def create_app(ctx: AppContext) -> FastAPI:
         loop = asyncio.get_running_loop()
         ctx.manager.attach_loop(loop)
         log.info("服务已就绪：%s", app.title)
+        from .desktop import estop
+
+        hotkey = estop.install_hotkey(ctx.config.desktop.estop_hotkey)
+        if not hotkey.get("ok"):
+            log.warning("急停热键未注册：%s", hotkey.get("error") or hotkey.get("hotkey"))
         if ctx.triggers is not None:
             await ctx.triggers.start()
         if ctx.config.dev_mode:
@@ -52,6 +57,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             await ctx.run_service.shutdown()
             await ctx.manager.close_all()
             ctx.loader.close()
+            estop.uninstall_hotkey()
             log.info("服务已关闭")
 
     app = FastAPI(

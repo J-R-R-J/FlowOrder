@@ -8,15 +8,24 @@ from . import estop
 from .inputs import plan_keys, plan_mouse, plan_text, execute_plan
 from .policy import DesktopDenied, DesktopPolicy
 from .screens import plan_capture
-from .windows import WindowInfo, find_window, list_windows, plan_focus
+from .windows import (
+    WindowInfo,
+    describe_window,
+    find_window,
+    focus_window,
+    list_windows,
+    plan_focus,
+)
 
 __all__ = [
     "DesktopDenied",
     "DesktopPolicy",
     "estop",
     "WindowInfo",
+    "describe_window",
     "execute_plan",
     "find_window",
+    "focus_window",
     "list_windows",
     "plan_capture",
     "plan_focus",

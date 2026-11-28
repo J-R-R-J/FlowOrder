@@ -37,6 +37,7 @@ def build_router(ctx: AppContext) -> APIRouter:
         ctx.config.agent = candidate.agent
         ctx.config.automation = candidate.automation
         ctx.config.security = candidate.security
+        ctx.config.desktop = candidate.desktop
         ctx.config.server = candidate.server
         ctx.config.ui = candidate.ui
         ctx.config.dev_mode = candidate.dev_mode
