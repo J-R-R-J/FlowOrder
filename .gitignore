@@ -1,24 +1,49 @@
+# --- Python ---
 __pycache__/
 *.py[cod]
 *.pyo
 .venv/
 venv/
-.testdata/
-dist/
-build/
 *.spec.bak
-*.log
-.DS_Store
-Thumbs.db
-node_modules/
+
+# --- build output / packaging ---
+build/
+dist/
+*.exe
+*.msi
+*.iss.tmp
+
+# --- local test + quality data (never publish) ---
+.testdata/
+.quality/
+.metrics/
+.mutate4py/
 .pytest_cache/
 .mypy_cache/
 .coverage
 coverage/
 coverage.lcov
 lcov.info
-.metrics/
-.quality/
+target/
+
+# --- runtime data (never publish) ---
+config/
+log/
+logs/
+*.log
+outputs/
+TRY/
 .vs/
 
-.mutate4py/
+# --- user prompts / icon / debug assets (never publish) ---
+提示词/
+icon/
+调试/
+
+# --- local design notes kept out of the public repo ---
+describe.md
+
+# --- editors / OS ---
+.DS_Store
+Thumbs.db
+node_modules/
