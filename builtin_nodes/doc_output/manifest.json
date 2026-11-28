@@ -1,0 +1,64 @@
+{
+  "id": "doc_output",
+  "name": "文档输出",
+  "description": "把上游 Markdown/文本渲染成 PDF、DOCX 或 MD：图片经句柄级安全校验，公式用 mathtext 渲染并带 3 秒熔断，输出强制落在 outputs 目录。",
+  "category": "文档",
+  "icon": "▤",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "entry_class": "DocOutputNode",
+  "input_ports": [
+    {"name": "trigger", "type": "any", "label": "触发"},
+    {"name": "md_content", "type": "string", "label": "Markdown 内容"},
+    {"name": "output_format", "type": "enum", "label": "输出格式"},
+    {"name": "output_path", "type": "string", "label": "输出文件名"}
+  ],
+  "output_ports": [
+    {"name": "file_path", "type": "string", "label": "文件路径"},
+    {"name": "status", "type": "boolean", "label": "状态"}
+  ],
+  "params_schema": {
+    "type": "object",
+    "properties": {
+      "cn_font": {
+        "type": "string",
+        "title": "中文字体",
+        "enum": ["msyh", "simhei", "simsun"],
+        "default": "msyh",
+        "description": "msyh=微软雅黑，simhei=黑体，simsun=宋体；仅从系统白名单取字体，不接受路径。"
+      },
+      "en_font": {
+        "type": "string",
+        "title": "英文字体",
+        "enum": ["arial", "times"],
+        "default": "arial",
+        "description": "arial=Arial，times=Times New Roman。"
+      },
+      "safe_mode": {
+        "type": "boolean",
+        "title": "安全模式",
+        "default": true,
+        "description": "开启时图片校验失败直接终止；关闭时跳过问题图片并记 warning。"
+      },
+      "output_format": {
+        "type": "string",
+        "title": "默认输出格式",
+        "enum": ["PDF", "DOCX", "MD"],
+        "default": "PDF"
+      },
+      "output_name": {
+        "type": "string",
+        "title": "默认文件名",
+        "default": "document"
+      },
+      "max_images": {
+        "type": "integer",
+        "title": "最多图片数",
+        "default": 20,
+        "minimum": 0,
+        "maximum": 100
+      }
+    }
+  },
+  "requires": {"python": ">=3.10", "modules": ["matplotlib", "PIL"]}
+}
