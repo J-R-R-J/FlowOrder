@@ -32,6 +32,8 @@ def run_node_isolated(
     timeout: float = 60.0,
     data_dir: str | Path | None = None,
     max_memory_mb: int = 512,
+    plugin_dir: str | Path | None = None,
+    entry: str = "",
 ) -> Any:
     payload = json.dumps(
         {
@@ -39,6 +41,8 @@ def run_node_isolated(
             "params": params,
             "inputs": inputs,
             "data_dir": str(data_dir) if data_dir else "",
+            "plugin_dir": str(plugin_dir) if plugin_dir else "",
+            "entry": str(entry or ""),
         },
         ensure_ascii=False,
         default=str,

@@ -26,13 +26,19 @@ class RunService:
         store: RunStore,
         services: dict[str, Any] | None = None,
         resolver: Any = None,
+        plugin_spec: Any = None,
     ) -> None:
         self.registry = registry
         self.config = config
         self.broadcaster = broadcaster
         self.store = store
         self.executor = WorkflowExecutor(
-            registry, config, broadcaster, services, resolver=resolver
+            registry,
+            config,
+            broadcaster,
+            services,
+            resolver=resolver,
+            plugin_spec=plugin_spec,
         )
         self._semaphore = asyncio.Semaphore(config.max_concurrent_runs)
         self._tasks: set[asyncio.Task] = set()

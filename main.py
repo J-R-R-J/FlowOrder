@@ -138,6 +138,7 @@ def _build_context(config, paths, version: str):
         store=runs,
         services=services,
         resolver=loader.resolve,
+        plugin_spec=loader.plugin_spec,
     )
     services["run_service"] = service
     trigger_service = TriggerService(

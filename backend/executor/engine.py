@@ -32,6 +32,33 @@ from .state import WorkflowRunState
 log = logging.getLogger("floworder.executor")
 
 
+class _PluginSpec:
+    """第三方插件的清单适配器：只暴露执行器需要的元数据，不导入模块。"""
+
+    def __init__(self, meta: dict[str, Any]) -> None:
+        self.type_name = str(meta.get("id") or "")
+        self.source = str(meta.get("source") or "plugin")
+        self.broadcast_sender = False
+        self.deferred_start = False
+        self.cacheable = False
+        self.plugin_dir = str(meta.get("path") or "")
+        self.entry = str(meta.get("entry") or "main.py")
+        self.input_ports = [_manifest_port(item) for item in meta.get("input_ports") or []]
+        self.output_ports = [_manifest_port(item) for item in meta.get("output_ports") or []]
+
+
+def _manifest_port(item: Any) -> Any:
+    if isinstance(item, dict):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            name=str(item.get("name") or ""),
+            type=str(item.get("type") or "any"),
+            label=str(item.get("label") or item.get("name") or ""),
+        )
+    return item
+
+
 def _port_spec(cls: Any, direction: str, name: Any) -> Any:
     if cls is None or not name:
         return None
@@ -115,14 +142,31 @@ class WorkflowExecutor:
         broadcaster: ConnectionManager,
         services: dict[str, Any] | None = None,
         resolver: Any = None,
+        plugin_spec: Any = None,
     ) -> None:
         self.registry = registry
         # resolver 允许插件懒加载：默认直接用注册表，应用运行期传入
         # PluginLoader.resolve，第一次执行到某类节点时才导入插件。
         self.resolve = resolver or registry.get
+        # plugin_spec 只读清单：第三方插件据此交给 Worker，主进程不 import。
+        self.plugin_spec = plugin_spec or (lambda _plugin_id: None)
         self.config = config
         self.broadcaster = broadcaster
         self.services = services or {}
+
+    # ------------------------------------------------------------------
+    def _plugin_meta(self, plugin_type: str) -> dict[str, Any] | None:
+        try:
+            return self.plugin_spec(plugin_type)
+        except (KeyError, OSError, ValueError):
+            return None
+
+    def _spec(self, plugin_type: str) -> Any:
+        """返回节点元数据：第三方插件用清单适配器，内置节点用类。"""
+        meta = self._plugin_meta(plugin_type)
+        if meta is None:
+            return self.resolve(plugin_type)
+        return _PluginSpec(meta)
 
     # ------------------------------------------------------------------
     def execute(self, template: dict[str, Any], state: WorkflowRunState) -> dict[str, Any]:
@@ -197,7 +241,7 @@ class WorkflowExecutor:
         unknown = [
             f"{node_id}（{node['type']}）"
             for node_id, node in nodes.items()
-            if self.resolve(node["type"]) is None
+            if self._spec(node["type"]) is None
         ]
         if unknown:
             return None, self._fail(
@@ -206,8 +250,8 @@ class WorkflowExecutor:
             )
 
         for edge in template["edges"]:
-            source_cls = self.resolve(nodes[edge["source"]]["type"])
-            target_cls = self.resolve(nodes[edge["target"]]["type"])
+            source_cls = self._spec(nodes[edge["source"]]["type"])
+            target_cls = self._spec(nodes[edge["target"]]["type"])
             source_port = _port_spec(source_cls, "output_ports", edge.get("source_port"))
             target_port = _port_spec(target_cls, "input_ports", edge.get("target_port"))
             if source_port is None or target_port is None:
@@ -232,13 +276,13 @@ class WorkflowExecutor:
         sender_ids = {
             node_id
             for node_id, node in nodes.items()
-            if getattr(self.resolve(node["type"]), "broadcast_sender", False)
+            if getattr(self._spec(node["type"]), "broadcast_sender", False)
         }
         base_workers = max(1, min(self.config.node_workers, len(nodes) or 1))
         deferred_count = sum(
             1
             for node in nodes.values()
-            if getattr(self.resolve(node["type"]), "deferred_start", False)
+            if getattr(self._spec(node["type"]), "deferred_start", False)
         )
         workers = max(1, min(32, base_workers + deferred_count))
         pool = ThreadPoolExecutor(
@@ -483,9 +527,10 @@ class WorkflowExecutor:
         self, node: dict[str, Any], inputs: dict[str, Any], ctx: RunContext
     ) -> tuple[bool, Any, str | None, int]:
         start = time.perf_counter()
-        cls = self.resolve(node["type"])
+        cls = self._spec(node["type"])
         if cls is None:
             return False, None, f"未注册的节点类型：{node['type']}", 0
+        plugin_meta = self._plugin_meta(node["type"])
         if node.get("bypassed"):
             ports = list(getattr(cls, "output_ports", ()) or ())
             value = inputs.get("input")
@@ -515,6 +560,11 @@ class WorkflowExecutor:
                         safe = ctx.set_output(node["id"], hit)
                         ctx.run_state.node_outputs[node["id"]] = safe
                         return True, safe, None, int((time.perf_counter() - start) * 1000)
+            if plugin_meta is not None:
+                output = self._run_plugin_node(plugin_meta, params, inputs)
+                safe = ctx.set_output(node["id"], output)
+                ctx.run_state.node_outputs[node["id"]] = safe
+                return True, safe, None, int((time.perf_counter() - start) * 1000)
             instance = cls(**params)
             # 节点实例只服务本次调用；把节点 ID 放在实例上，避免并发线程
             # 共享 context 时互相覆盖。侦测器用它排除“侦测自己”。
@@ -570,6 +620,26 @@ class WorkflowExecutor:
                     instance.teardown()
                 except Exception:
                     log.exception("节点 %s 清理失败", node["id"])
+
+    def _run_plugin_node(
+        self, meta: dict[str, Any], params: dict[str, Any], inputs: dict[str, Any]
+    ) -> dict[str, Any]:
+        """第三方插件只在 Worker 子进程中运行，主进程不 import 节点模块。"""
+        from ..isolate import run_node_isolated
+
+        paths = self.services.get("paths")
+        data_dir = getattr(paths, "root", None) if paths is not None else None
+        timeout = float(self.config.node_timeout or 300.0)
+        output = run_node_isolated(
+            str(meta.get("id") or ""),
+            params,
+            inputs,
+            timeout=max(1.0, timeout),
+            data_dir=data_dir,
+            plugin_dir=meta.get("path") or None,
+            entry=str(meta.get("entry") or "main.py"),
+        )
+        return output if isinstance(output, dict) else {"result": output}
 
     @staticmethod
     def _future_result(future: Any) -> tuple[bool, Any, str | None, int]:

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import os
 import sys
@@ -25,9 +26,9 @@ from types import ModuleType
 from typing import Any
 
 from . import import_audit
-from .node_base import BaseNode, PortSpec, unregister
+from .node_base import BaseNode, PortSpec, register, unregister
 from .registry import NodeRegistry
-from .util import is_valid_id, read_json
+from .util import atomic_write_json, is_valid_id, now_iso, read_json
 
 log = logging.getLogger("floworder.loader")
 
@@ -53,6 +54,13 @@ PEP594_REMOVED = {
     "uu",
     "xdrlib",
 }
+
+
+def _shorten(text: str, limit: int = 2000) -> str:
+    """错误信息落 API/日志前的硬截断，避免一个坏 manifest 撑爆响应。"""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "…（已截断）"
 
 
 def _public_port(item: Any) -> dict[str, Any]:
@@ -86,6 +94,10 @@ class PluginRecord:
     guide: str = ""
     card: dict[str, Any] = field(default_factory=dict)
     audit: list[dict[str, Any]] = field(default_factory=list)
+    # enabled 是配置层状态（内置恒为 True，第三方需显式启用）；
+    # quarantined 表示已发现但当前不可用（清单损坏/缺依赖/导入失败）。
+    enabled: bool = True
+    quarantined: bool = False
 
     def public(self) -> dict[str, Any]:
         manifest = self.manifest or {}
@@ -102,6 +114,8 @@ class PluginRecord:
             "path": str(self.path),
             "loaded": self.loaded,
             "imported": self.imported,
+            "enabled": self.enabled,
+            "quarantined": self.quarantined,
             "error": self.error,
             "missing": bool(self.missing),
             "missing_dependencies": list(self.missing),
@@ -133,6 +147,21 @@ class PluginRecord:
             "error": self.error,
             "audit": list(self.audit),
         }
+
+
+@dataclass(frozen=True)
+class PackageEntry:
+    """``nodes/packages.json`` 中的一个导入目录声明（发现阶段只读路径）。
+
+    ``raw`` 是配置文件里的原始写法，写回时优先保持它；
+    ``enabled`` 只表达这个目录的配置状态，单个插件的启停还可以被
+    顶层 ``plugins`` 覆盖表进一步覆盖。
+    """
+
+    raw: str
+    path: Path
+    enabled: bool
+    exists: bool
 
 
 def _entry_path(plugin_dir: Path, manifest: dict[str, Any]) -> tuple[Path | None, str]:
@@ -294,7 +323,16 @@ class PluginLoader:
         self.user_dir = Path(user_dir)
         self.records: dict[str, PluginRecord] = {}
         self._failed: list[PluginRecord] = []
+        self._missing: list[dict[str, Any]] = []
+        self._scanned = False
+        self._scan_lock = threading.RLock()
         self._import_lock = threading.RLock()
+        # 导入结果按插件目录缓存：重复扫描/重扫不会再次执行插件顶层代码。
+        self._class_cache: dict[str, type[BaseNode]] = {}
+        # 导入失败也缓存，隔离后的插件重扫不会反复重试（reload 会清掉它）。
+        self._import_failures: dict[str, str] = {}
+        self._log_lock = threading.Lock()
+        self._logged_events: set[tuple[str, str, str]] = set()
         # os.add_dll_directory 返回的句柄必须一直持有，否则目录会立刻失效。
         self._dll_handles: list[Any] = []
         self._dll_dirs: set[str] = set()
@@ -328,11 +366,12 @@ class PluginLoader:
 
     @staticmethod
     def _resolve_package(entry: Any, user_dir: Path) -> Path | None:
+        """兼容旧调用：只返回已启用且存在的导入目录。"""
         if isinstance(entry, str):
-            raw, enabled = entry, True
+            raw, enabled = entry.strip(), True
         elif isinstance(entry, dict):
             raw = str(entry.get("path") or "").strip()
-            enabled = entry.get("enabled", True) is not False
+            enabled = entry.get("enabled") is True
         else:
             return None
         if not raw or not enabled:
@@ -349,6 +388,89 @@ class PluginLoader:
         log.warning("插件导入目录不存在，已跳过：%s", root)
         return None
 
+    @staticmethod
+    def _entry_candidate(entry: Any) -> tuple[str, Path] | None:
+        """从字符串/对象两种写法里取出原始路径，供解析与写回复用。"""
+        if isinstance(entry, str):
+            raw = entry.strip()
+        elif isinstance(entry, dict):
+            raw = str(entry.get("path") or "").strip()
+        else:
+            return None
+        return (raw, Path(raw).expanduser()) if raw else None
+
+    def _resolve_entry(self, entry: Any) -> PackageEntry | None:
+        candidate = self._entry_candidate(entry)
+        if candidate is None:
+            return None
+        raw, path = candidate
+        try:
+            if not path.is_absolute():
+                path = self.user_dir / path
+            path = path.resolve()
+        except OSError:
+            return None
+        # 字符串写法是旧格式，列出即视为启用；对象写法必须显式 enabled:true。
+        enabled = True if isinstance(entry, str) else entry.get("enabled") is True
+        return PackageEntry(raw=raw, path=path, enabled=enabled, exists=path.is_dir())
+
+    def _packages_path(self) -> Path:
+        return self.user_dir / "packages.json"
+
+    def _parse_entries(self, data: Any) -> list[PackageEntry]:
+        entries: list[PackageEntry] = []
+        for item in self._package_entries(data):
+            entry = self._resolve_entry(item)
+            if entry is not None:
+                entries.append(entry)
+        return entries
+
+    @staticmethod
+    def _parse_overrides(data: Any) -> dict[str, bool]:
+        """读取顶层 ``plugins`` 覆盖表：``{"<id>": {"enabled": false}}``。"""
+        raw = data.get("plugins") if isinstance(data, dict) else None
+        if not isinstance(raw, dict):
+            return {}
+        overrides: dict[str, bool] = {}
+        for key, value in raw.items():
+            if not is_valid_id(str(key)):
+                continue
+            enabled = value if isinstance(value, bool) else None
+            if isinstance(value, dict) and isinstance(value.get("enabled"), bool):
+                enabled = value["enabled"]
+            if isinstance(enabled, bool):
+                overrides[str(key)] = enabled
+        return overrides
+
+    def _load_packages_config(self) -> tuple[list[PackageEntry], dict[str, bool]]:
+        path = self._packages_path()
+        if not path.is_file():
+            return [], {}
+        try:
+            data = read_json(path)
+        except (OSError, ValueError) as exc:
+            log.warning("packages.json 读取失败：%s", exc)
+            return [], {}
+        return self._parse_entries(data), self._parse_overrides(data)
+
+    def package_entries(self) -> list[PackageEntry]:
+        """所有导入目录声明（含停用/不存在），供三方比对与启停使用。"""
+        return self._load_packages_config()[0]
+
+    def package_roots(self) -> list[Path]:
+        """返回已启用且存在的导入目录。
+
+        格式兼容两种：
+        ``["C:/plugins", "my-pack"]``（列出即启用）
+        ``{"packages": [{"path": "my-pack", "enabled": true}]}``
+        相对路径按用户节点目录解析；文件不存在时返回空列表。
+        """
+        return [
+            entry.path
+            for entry in self.package_entries()
+            if entry.enabled and entry.exists
+        ]
+
     def ensure_layout(self) -> None:
         """首次启动准备 ``nodes/packages/`` 与 packages.json，降低添加插件成本。"""
         try:
@@ -359,29 +481,6 @@ class PluginLoader:
                 path.write_text('{"packages": ["packages"]}', encoding="utf-8")
         except OSError as exc:
             log.warning("插件目录初始化失败：%s", exc)
-
-    def package_roots(self) -> list[Path]:
-        """读取 ``nodes/packages.json`` 的导入目录。
-
-        格式兼容两种：
-        ``["C:/plugins", "my-pack"]``
-        ``{"packages": [{"path": "my-pack", "enabled": true}]}``
-        相对路径按用户节点目录解析；文件不存在时返回空列表。
-        """
-        path = self.user_dir / "packages.json"
-        if not path.is_file():
-            return []
-        try:
-            data = read_json(path)
-        except (OSError, ValueError) as exc:
-            log.warning("packages.json 读取失败：%s", exc)
-            return []
-        roots: list[Path] = []
-        for entry in self._package_entries(data):
-            root = self._resolve_package(entry, self.user_dir)
-            if root is not None:
-                roots.append(root)
-        return roots
 
     @staticmethod
     def _plugin_dirs(root: Path) -> list[Path]:
@@ -401,40 +500,108 @@ class PluginLoader:
     def scan_all(self) -> list[PluginRecord]:
         """启动扫描：只读 manifest.json / guide.md / 卡片声明，绝不 import。
 
-        插件来源：内置目录、用户节点目录，以及 ``packages.json`` 声明的
-        导入目录。插件模块的顶层代码、网络请求、重型依赖都推迟到第一次
-        真正执行该节点时（``resolve``），因此节点数量不会拖慢应用启动。
+        插件来源：内置目录、用户节点目录，以及 ``nodes/packages.json`` 声明的
+        导入目录（停用目录也会被发现，停用只影响可用性，不影响三方比对）。
+        插件模块的顶层代码、网络请求、重型依赖都推迟到第一次真正执行该节点时
+        （``resolve``），因此节点数量不会拖慢应用启动。
         """
+        with self._scan_lock:
+            return self._scan_locked()
+
+    def _scan_locked(self) -> list[PluginRecord]:
+        entries, overrides = self._load_packages_config()
+        # 与 resolve 的导入互斥：扫描换掉记录/注册表时不允许插件正在导入。
+        with self._import_lock:
+            return self._scan_apply(entries, overrides)
+
+    def _scan_apply(
+        self, entries: list[PackageEntry], overrides: dict[str, bool]
+    ) -> list[PluginRecord]:
         for record in self.records.values():
             unregister(record.id)
+        for cls in self._class_cache.values():
+            unregister(getattr(cls, "type_name", ""))
         self.records.clear()
         self._failed.clear()
+        self._missing = []
         self.ensure_layout()
+
+        roots: list[tuple[Path, str, PackageEntry | None]] = [
+            (self.builtin_dir, "builtin", None),
+            (self.user_dir, "user", None),
+        ]
+        for entry in entries:
+            if entry.exists:
+                roots.append((entry.path, "package", entry))
+            else:
+                self._missing.append(self._missing_item(entry))
+                log.warning("插件导入目录不存在，已跳过：%s", entry.path)
 
         available: list[PluginRecord] = []
         seen_dirs: set[str] = set()
-        roots = [(self.builtin_dir, "builtin"), (self.user_dir, "user")]
-        roots.extend((root, "package") for root in self.package_roots())
-        for directory, source in roots:
-            if not directory.exists():
-                continue
-            try:
-                plugin_dirs = self._plugin_dirs(directory)
-            except OSError as exc:
-                log.warning("扫描插件目录失败 %s：%s", directory, exc)
-                continue
-            for plugin_dir in plugin_dirs:
-                key = str(plugin_dir.resolve()).lower()
+        for directory, source, entry in roots:
+            for plugin_dir in self._safe_plugin_dirs(directory):
+                key = self._path_key(plugin_dir)
                 if key in seen_dirs:
                     continue
                 seen_dirs.add(key)
-                record = self._scan_plugin(plugin_dir, source)
-                if record.loaded:
-                    available.append(record)
-                else:
+                record = self._scan_plugin(plugin_dir, source, entry, overrides)
+                self.records[record.id] = record
+                if not record.enabled:
+                    continue
+                if record.quarantined:
                     self._failed.append(record)
+                elif record.loaded:
+                    available.append(record)
+        self._failed = [
+            item for item in self._failed if self.records.get(item.id) is item
+        ]
+        self._scanned = True
         # 同 id 后扫描者覆盖先扫描者（用户/导入目录可覆盖内置节点）。
         return [item for item in available if self.records.get(item.id) is item]
+
+    def _safe_plugin_dirs(self, directory: Path) -> list[Path]:
+        if not directory.exists():
+            return []
+        try:
+            return self._plugin_dirs(directory)
+        except OSError as exc:
+            log.warning("扫描插件目录失败 %s：%s", directory, exc)
+            return []
+
+    @staticmethod
+    def _missing_item(entry: PackageEntry) -> dict[str, Any]:
+        return {
+            "id": "",
+            "name": entry.path.name,
+            "path": str(entry.path),
+            "source": "package",
+            "enabled": entry.enabled,
+            "error": "导入目录不存在",
+        }
+
+    @staticmethod
+    def _path_key(path: Path) -> str:
+        try:
+            return os.path.normcase(str(Path(path).resolve()))
+        except OSError:
+            return os.path.normcase(str(path))
+
+    @staticmethod
+    def _config_enabled(
+        plugin_id: str,
+        source: str,
+        entry: PackageEntry | None,
+        overrides: dict[str, bool],
+    ) -> bool:
+        if source == "builtin":
+            return True
+        if plugin_id in overrides:
+            return overrides[plugin_id]
+        if source == "user":
+            # 兼容旧版：直接放在 nodes/<id>/ 的用户节点默认可用。
+            return True
+        return bool(entry is not None and entry.enabled)
 
     def load_all(self) -> list[PluginRecord]:
         """兼容入口：扫描并立即导入全部插件（测试与旧调用方使用）。
@@ -445,20 +612,24 @@ class PluginLoader:
         available: list[PluginRecord] = []
         for plugin_id in list(self.records):
             record = self.records[plugin_id]
-            if not record.loaded:
+            if not record.enabled or not record.loaded:
                 continue
             if self.resolve(plugin_id) is not None:
                 available.append(record)
-            elif record not in self._failed:
-                self._failed.append(record)
         return available
 
-    def _scan_plugin(self, plugin_dir: Path, source: str) -> PluginRecord:
+    def _scan_plugin(
+        self,
+        plugin_dir: Path,
+        source: str,
+        entry: PackageEntry | None = None,
+        overrides: dict[str, bool] | None = None,
+    ) -> PluginRecord:
         """只读清单与静态文件；任何插件代码都不在这里执行。"""
-        manifest_path = plugin_dir / "manifest.json"
+        overrides = overrides or {}
         guess_id = plugin_dir.name
         try:
-            manifest = read_json(manifest_path)
+            manifest = read_json(plugin_dir / "manifest.json")
             if not isinstance(manifest, dict):
                 raise ValueError("manifest.json 必须是对象")
         except (OSError, ValueError) as exc:
@@ -466,11 +637,10 @@ class PluginLoader:
                 id=guess_id,
                 path=plugin_dir,
                 source=source,
-                error=f"manifest.json 读取失败：{exc}",
+                error=_shorten(f"manifest.json 读取失败：{exc}"),
             )
-            self.records[guess_id] = record
             log.error("插件 %s 读取失败：%s", guess_id, exc)
-            return record
+            return self._finish_scan(record, entry, overrides)
 
         plugin_id = str(manifest.get("id") or guess_id).strip()
         if not is_valid_id(plugin_id):
@@ -479,11 +649,10 @@ class PluginLoader:
                 path=plugin_dir,
                 source=source,
                 manifest=manifest,
-                error=f"插件 id 不合法：{plugin_id}",
+                error=_shorten(f"插件 id 不合法：{plugin_id}", 300),
             )
-            self.records[guess_id] = record
-            log.error("插件 %s id 不合法：%s", guess_id, plugin_id)
-            return record
+            log.error("插件 %s id 不合法：%s", guess_id, _shorten(plugin_id, 120))
+            return self._finish_scan(record, entry, overrides)
 
         record = PluginRecord(
             id=plugin_id,
@@ -491,62 +660,131 @@ class PluginLoader:
             source=source,
             manifest=manifest,
         )
-
+        record.enabled = self._config_enabled(plugin_id, source, entry, overrides)
+        if not record.enabled:
+            return record
+        cached_error = self._import_failures.get(self._path_key(plugin_dir))
+        if cached_error is not None:
+            record.error = cached_error
+            record.quarantined = True
+            self._log_quarantine(record)
+            return record
         # 依赖检查需要看到插件自带 lib；DLL 目录仍延迟到首次导入。
         lib_dir = plugin_dir / "lib"
         if lib_dir.is_dir() and str(lib_dir) not in sys.path:
             sys.path.insert(0, str(lib_dir))
-
         ok, missing = _check_requires(manifest.get("requires") or {})
         if not ok:
-            record.error = "依赖不满足，已禁用：" + "，".join(missing)
+            record.error = "依赖不满足，已禁用：" + _shorten("，".join(missing), 1000)
             record.missing = missing
-            self.records[plugin_id] = record
-            log.warning("跳过插件 %s：%s", plugin_id, record.error)
+            record.quarantined = True
+            self._log_quarantine(record)
+            log.warning("隔离插件 %s：%s", plugin_id, record.error)
             return record
-
         entry_path, entry_error = _entry_path(plugin_dir, manifest)
         if entry_path is None:
             record.error = entry_error
-            self.records[plugin_id] = record
+            record.quarantined = True
+            self._log_quarantine(record)
             return record
-
         record.guide = _read_guide(plugin_dir, manifest)
         card = manifest.get("card")
         if isinstance(card, dict):
             record.card = card
+        self._restore_imported(record, plugin_dir)
         record.loaded = True
-        self.records[plugin_id] = record
+        return record
+
+    def _finish_scan(
+        self,
+        record: PluginRecord,
+        entry: PackageEntry | None,
+        overrides: dict[str, bool],
+    ) -> PluginRecord:
+        record.enabled = self._config_enabled(record.id, record.source, entry, overrides)
+        if record.enabled:
+            record.quarantined = True
+            self._log_quarantine(record)
+        return record
+
+    def _restore_imported(self, record: PluginRecord, plugin_dir: Path) -> None:
+        """重扫时复用已导入的类，避免重复执行插件顶层代码。"""
+        cached = self._class_cache.get(self._path_key(plugin_dir))
+        if cached is None:
+            return
+        try:
+            register(cached)
+        except ValueError as exc:
+            log.warning("插件 %s 的缓存类无法重新注册：%s", record.id, exc)
+            return
+        record.imported = True
+
+    def _usable(self, plugin_id: str) -> PluginRecord | None:
+        record = self.records.get(str(plugin_id))
+        if record is None or record.quarantined or not record.enabled or not record.loaded:
+            return None
         return record
 
     def resolve(self, plugin_id: str) -> type[BaseNode] | None:
-        """按需导入插件并返回节点类；已导入时直接命中注册表。"""
-        record = self.records.get(plugin_id)
-        if record is None or not record.loaded:
+        """按需导入插件并返回节点类；已导入时直接命中注册表。
+
+        第三方插件必须处于启用状态才会导入；导入失败的插件会被隔离，
+        重复扫描/解析不会反复执行它的顶层代码。
+        """
+        record = self._usable(plugin_id)
+        if record is None:
             return None
         cls = self.registry.get(plugin_id)
         if record.imported and cls is not None:
             return cls
         with self._import_lock:
-            cls = self.registry.get(plugin_id)
-            if record.imported and cls is not None:
-                return cls
-            try:
-                self._prepare_plugin(record)
-                cls = self._import_record(record)
-            except BaseException as exc:  # 插件代码可能抛 SystemExit 等
-                if isinstance(exc, KeyboardInterrupt):
-                    raise
-                record.error = f"{type(exc).__name__}: {exc}"
-                detail = "".join(
-                    traceback.format_exception_only(type(exc), exc)
-                ).strip()
-                log.error("插件 %s 导入失败：%s", plugin_id, detail)
-                if record not in self._failed:
-                    self._failed.append(record)
-                return None
-            log.info("已导入节点插件 %s（%s）", plugin_id, record.source)
+            # 等待锁期间可能刚完成一次重扫，锁内必须重新读取最新记录。
+            return self._resolve_locked(plugin_id)
+
+    def _resolve_locked(self, plugin_id: str) -> type[BaseNode] | None:
+        record = self._usable(plugin_id)
+        if record is None:
+            return None
+        cls = self.registry.get(plugin_id)
+        if record.imported and cls is not None:
             return cls
+        key = self._path_key(record.path)
+        cached_error = self._import_failures.get(key)
+        if cached_error is not None:
+            self._quarantine(record, cached_error)
+            return None
+        try:
+            self._prepare_plugin(record)
+            cls = self._import_record(record)
+        except BaseException as exc:  # 插件代码可能抛 SystemExit 等
+            return self._import_error(plugin_id, record, key, exc)
+        if cls is None:
+            self._quarantine(record, "未找到可注册的节点类")
+            return None
+        self._class_cache[key] = cls
+        log.info("已导入节点插件 %s（%s）", plugin_id, record.source)
+        return cls
+
+    def _import_error(
+        self, plugin_id: str, record: PluginRecord, key: str, exc: BaseException
+    ) -> None:
+        if isinstance(exc, KeyboardInterrupt):
+            raise exc
+        error = _shorten(f"{type(exc).__name__}: {exc}")
+        detail = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+        self._import_failures[key] = error
+        self._quarantine(record, error)
+        log.error("插件 %s 导入失败：%s", plugin_id, detail)
+        return None
+
+    def _quarantine(self, record: PluginRecord, error: str) -> None:
+        """把插件移出可用节点库并记一条隔离日志（不删除任何文件）。"""
+        record.error = error
+        record.loaded = False
+        record.quarantined = True
+        if all(item is not record for item in self._failed):
+            self._failed.append(record)
+        self._log_quarantine(record)
 
     def _prepare_plugin(self, record: PluginRecord) -> None:
         """首次运行前才加入 lib/DLL 路径并做顶层导入审计，避免拖慢启动。"""
@@ -659,18 +897,45 @@ class PluginLoader:
 
     # ---- 热重载 ---------------------------------------------------
     def reload(self, plugin_id: str) -> dict[str, Any]:
-        record = self.records.get(plugin_id)
-        if record is None:
-            return {"ok": False, "error": f"未知插件：{plugin_id}"}
-        path = record.path
-        source = record.source
-        old_module = record.module_name
-        unregister(plugin_id)
-        if old_module:
+        with self._scan_lock:
+            record = self.records.get(plugin_id)
+            if record is None:
+                return {"ok": False, "error": f"未知插件：{plugin_id}"}
+            path = record.path
+            source = record.source
+            key = self._path_key(path)
+            self._evict_modules(path, record.module_name)
+            self._class_cache.pop(key, None)
+            self._import_failures.pop(key, None)
+            unregister(plugin_id)
+            entries, overrides = self._load_packages_config()
+            entry = self._entry_for(path, entries)
+            new_record = self._scan_plugin(path, source, entry, overrides)
+            self.records.pop(plugin_id, None)
+            self.records[new_record.id] = new_record
+            if not new_record.enabled:
+                return {"ok": False, "error": "插件已禁用", "id": plugin_id}
+            if not new_record.loaded:
+                return {
+                    "ok": False,
+                    "error": new_record.error or "插件加载失败",
+                    "id": plugin_id,
+                }
+            cls = self.resolve(new_record.id)
+            if cls is None:
+                return {
+                    "ok": False,
+                    "error": new_record.error or "插件导入失败",
+                    "id": plugin_id,
+                }
+            return {"ok": True, "id": new_record.id, "plugin": new_record.public()}
+
+    def _evict_modules(self, path: Path, module_name: str) -> None:
+        if module_name:
             for key in [
                 key
                 for key in sys.modules
-                if key == old_module or key.startswith(old_module + ".")
+                if key == module_name or key.startswith(module_name + ".")
             ]:
                 sys.modules.pop(key, None)
         # 插件目录里的辅助模块也要一起卸载，否则热重载后仍是旧代码。
@@ -689,23 +954,252 @@ class PluginLoader:
                     continue
                 sys.modules.pop(name, None)
         importlib.invalidate_caches()
-        new_record = self._scan_plugin(path, source)
-        if not new_record.loaded:
-            return {"ok": False, "error": new_record.error, "id": plugin_id}
-        cls = self.resolve(plugin_id)
-        if cls is None:
-            return {
-                "ok": False,
-                "error": new_record.error or "插件导入失败",
-                "id": plugin_id,
+
+    def _entry_for(self, path: Path, entries: list[PackageEntry]) -> PackageEntry | None:
+        target = self._path_key(path)
+        existing = [entry for entry in entries if entry.exists]
+        for entry in existing:
+            if self._path_key(entry.path) == target:
+                return entry
+        for entry in existing:
+            try:
+                Path(path).resolve().relative_to(entry.path.resolve())
+            except (OSError, ValueError):
+                continue
+            return entry
+        return None
+
+    # ---- 三方比对与显式启停 ---------------------------------------
+    def plugin_spec(self, plugin_id: str) -> dict[str, Any] | None:
+        """返回第三方插件的执行描述（不导入模块）；内置/未知返回 None。
+
+        执行器据此把第三方节点放进 Worker，而不是在主进程里 import 或运行。
+        """
+        record = self.records.get(str(plugin_id))
+        if record is None or record.source == "builtin":
+            return None
+        if not record.loaded or not record.enabled or record.quarantined:
+            return None
+        manifest = record.manifest or {}
+        entry, error = _entry_path(record.path, manifest)
+        if entry is None:
+            return None
+        return {
+            "id": record.id,
+            "source": record.source,
+            "path": str(record.path.resolve()),
+            "entry": str(entry.relative_to(record.path.resolve())).replace("\\", "/"),
+            "input_ports": manifest.get("input_ports") or [],
+            "output_ports": manifest.get("output_ports") or [],
+            "error": error,
+        }
+
+    def plugins_report(self) -> dict[str, Any]:
+        """发现 / 配置启用 / 实际可加载 三方比对。"""
+        with self._scan_lock:
+            if not self._scanned:
+                self._scan_locked()
+            records = list(self.records.values())
+            report: dict[str, Any] = {
+                "discovered": [],
+                "enabled": [],
+                "loaded": [],
+                "disabled": [],
+                "missing": [dict(item) for item in self._missing],
+                "quarantined": [],
+                "builtin_count": sum(
+                    1 for record in records if record.source == "builtin"
+                ),
             }
-        return {"ok": True, "id": plugin_id, "plugin": new_record.public()}
+            for record in records:
+                item = self._report_item(record)
+                report["discovered"].append(item)
+                if not record.enabled:
+                    report["disabled"].append(item)
+                    continue
+                report["enabled"].append(item)
+                if record.quarantined or not record.loaded:
+                    report["quarantined"].append(item)
+                else:
+                    report["loaded"].append(item)
+            for key in (
+                "discovered",
+                "enabled",
+                "loaded",
+                "disabled",
+                "quarantined",
+            ):
+                report[key].sort(key=lambda item: item["id"])
+            return report
+
+    @staticmethod
+    def _report_item(record: PluginRecord) -> dict[str, Any]:
+        return {
+            "id": record.id,
+            "name": _shorten(str(record.manifest.get("name") or record.id), 200),
+            "path": str(record.path),
+            "source": record.source,
+            "enabled": record.enabled,
+            "error": record.error,
+            "loaded": record.loaded,
+            "imported": record.imported,
+            "quarantined": record.quarantined,
+            "missing_dependencies": list(record.missing),
+        }
+
+    def set_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
+        """显式启停：校验 id 来自 discovered，原子写回 packages.json 后重扫。"""
+        with self._scan_lock:
+            if not is_valid_id(plugin_id):
+                return {"ok": False, "status": 400, "error": "插件 id 不合法"}
+            record = self.records.get(plugin_id)
+            if record is None:
+                return {"ok": False, "status": 404, "error": f"未发现插件：{plugin_id}"}
+            if record.source == "builtin":
+                if enabled:
+                    return self._set_result(plugin_id, True)
+                return {
+                    "ok": False,
+                    "status": 400,
+                    "error": "内置节点始终启用，不能禁用",
+                }
+            error = self._write_enabled(record, enabled)
+            if error:
+                return {"ok": False, "status": 500, "error": error}
+            self.scan_all()
+            return self._set_result(plugin_id, enabled)
+
+    def _set_result(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "id": plugin_id,
+            "enabled": enabled,
+            "report": self.plugins_report(),
+        }
+
+    def _write_enabled(self, record: PluginRecord, enabled: bool) -> str:
+        document = self._load_document_for_write()
+        if document is None:
+            return "packages.json 解析失败，未写入任何改动"
+        doc, packages, overrides, was_list = document
+        index = self._entry_index(packages, record.path)
+        if index is not None:
+            packages[index] = self._set_entry_enabled(packages[index], enabled)
+            overrides.pop(record.id, None)
+        else:
+            overrides[record.id] = {"enabled": bool(enabled)}
+        doc["packages"] = packages
+        if overrides:
+            doc["plugins"] = dict(sorted(overrides.items()))
+        else:
+            doc.pop("plugins", None)
+        payload: Any = packages if was_list and not overrides else doc
+        try:
+            atomic_write_json(self._packages_path(), payload)
+        except OSError as exc:
+            return f"写入 packages.json 失败：{exc}"
+        return ""
+
+    def _load_document_for_write(
+        self,
+    ) -> tuple[dict[str, Any], list[Any], dict[str, bool], bool] | None:
+        path = self._packages_path()
+        if not path.is_file():
+            return {"packages": []}, [], {}, False
+        try:
+            data = read_json(path)
+        except (OSError, ValueError) as exc:
+            log.warning("packages.json 读取失败，拒绝写入：%s", exc)
+            return None
+        if isinstance(data, list):
+            return {"packages": list(data)}, list(data), {}, True
+        if not isinstance(data, dict):
+            return None
+        raw_packages = data.get("packages")
+        packages = list(raw_packages) if isinstance(raw_packages, list) else []
+        doc = dict(data)
+        doc["packages"] = packages
+        return doc, packages, self._parse_overrides(data), False
+
+    def _entry_index(self, packages: list[Any], plugin_path: Path) -> int | None:
+        target = self._path_key(plugin_path)
+        for index, item in enumerate(packages):
+            candidate = self._entry_candidate(item)
+            if candidate is None:
+                continue
+            _, raw_path = candidate
+            try:
+                resolved = raw_path if raw_path.is_absolute() else self.user_dir / raw_path
+                resolved = resolved.resolve()
+            except OSError:
+                continue
+            if self._path_key(resolved) == target:
+                return index
+        return None
+
+    @staticmethod
+    def _set_entry_enabled(item: Any, enabled: bool) -> Any:
+        """单插件目录的条目可以直接写 enabled；字符串旧格式降级为对象。"""
+        if isinstance(item, dict):
+            updated = dict(item)
+            updated["enabled"] = bool(enabled)
+            return updated
+        return {"path": item, "enabled": bool(enabled)}
+
+    # ---- 隔离日志 -------------------------------------------------
+    @property
+    def plugins_log_path(self) -> Path:
+        return self.user_dir.parent / "logs" / "plugins.log"
+
+    def _log_quarantine(self, record: PluginRecord) -> None:
+        self._log_event("quarantine", record)
+
+    def _log_event(self, event: str, record: PluginRecord) -> None:
+        marker = (event, record.id, record.error)
+        with self._log_lock:
+            if marker in self._logged_events:
+                return
+            line = self._event_line(event, record)
+            self._logged_events.add(marker)
+            try:
+                self.plugins_log_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(
+                    self.plugins_log_path, "a", encoding="utf-8", newline="\n"
+                ) as handle:
+                    handle.write(line + "\n")
+            except OSError as exc:
+                log.warning("写入插件日志失败：%s", exc)
+
+    @staticmethod
+    def _event_line(event: str, record: PluginRecord) -> str:
+        payload = {
+            "ts": now_iso(),
+            "event": event,
+            "id": _shorten(record.id, 64),
+            "name": _shorten(
+                str(record.manifest.get("name") or record.id), 120
+            ),
+            "path": _shorten(str(record.path), 500),
+            "source": record.source,
+            "error": _shorten(record.error or "", 1200),
+        }
+        line = json.dumps(payload, ensure_ascii=False)
+        if len(line.encode("utf-8")) <= 4096:
+            return line
+        # 兜底：所有可变字段都压到最短，保证单行 <=4KB 且仍是完整 JSON。
+        payload["name"] = _shorten(payload["name"], 40)
+        payload["path"] = _shorten(payload["path"], 120)
+        payload["error"] = _shorten(payload["error"], 200)
+        return json.dumps(payload, ensure_ascii=False)
 
     def close(self) -> None:
         for key in [
             key for key in sys.modules if key.startswith("floworder_plugin_")
         ]:
             sys.modules.pop(key, None)
+        self._class_cache.clear()
+        self._import_failures.clear()
+        self._logged_events.clear()
         for handle in self._dll_handles:
             try:
                 handle.close()
@@ -717,24 +1211,29 @@ class PluginLoader:
     # ---- 查询 -----------------------------------------------------
     def manifests(self) -> list[dict[str, Any]]:
         """节点库清单：完全来自 manifest 静态扫描，不触发插件导入。"""
-        result = [
-            record.describe()
-            for record in self.records.values()
-            if record.loaded
-        ]
+        with self._scan_lock:
+            result = [
+                record.describe()
+                for record in self.records.values()
+                if record.enabled and record.loaded and not record.quarantined
+            ]
         result.sort(key=lambda item: (item.get("category", ""), item.get("name", "")))
         return result
 
     def count(self) -> int:
-        return sum(1 for record in self.records.values() if record.loaded)
+        with self._scan_lock:
+            return sum(
+                1
+                for record in self.records.values()
+                if record.enabled and record.loaded and not record.quarantined
+            )
 
     def describe(self) -> list[dict[str, Any]]:
-        seen: set[str] = set()
-        result: list[dict[str, Any]] = []
-        for plugin_id, record in sorted(self.records.items()):
-            seen.add(plugin_id)
-            result.append(record.public())
-        return result
+        with self._scan_lock:
+            return [
+                record.public() for _, record in sorted(self.records.items())
+            ]
 
     def failures(self) -> list[dict[str, Any]]:
-        return [record.public() for record in self._failed]
+        with self._scan_lock:
+            return [record.public() for record in self._failed]

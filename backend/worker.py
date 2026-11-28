@@ -34,22 +34,47 @@ class WorkerContext:
         return None
 
 
-def _load_node_class(node_type: str):
-    entry = builtin_nodes_dir() / node_type / "main.py"
-    if not entry.is_file():
-        raise FileNotFoundError(f"找不到节点入口：{entry}")
+def _plugin_entry(plugin_dir: str, entry: str) -> Path:
+    base = Path(plugin_dir).resolve()
+    relative = str(entry or "main.py").strip() or "main.py"
+    target = (base / relative).resolve()
+    try:
+        target.relative_to(base)
+    except ValueError as exc:
+        raise ValueError(f"插件入口越出插件目录：{relative}") from exc
+    if not target.is_file():
+        raise FileNotFoundError(f"找不到插件入口：{target}")
+    return target
+
+
+def _plugin_classes(module: dict[str, Any], node_type: str) -> type | None:
+    for value in module.values():
+        if isinstance(value, type) and getattr(value, "type_name", "") == node_type:
+            return value
+    return REGISTRY.get(node_type)
+
+
+def _load_node_class(node_type: str, plugin_dir: str = "", entry: str = ""):
+    if plugin_dir:
+        path = _plugin_entry(plugin_dir, entry)
+    else:
+        path = builtin_nodes_dir() / node_type / "main.py"
+        if not path.is_file():
+            raise FileNotFoundError(f"找不到节点入口：{path}")
     module_name = f"floworder_worker_{node_type}"
     module: dict[str, Any] = {
         "__name__": module_name,
-        "__file__": str(entry),
+        "__file__": str(path),
         "__package__": "",
     }
-    source = entry.read_bytes()
+    source = path.read_bytes()
     with contextlib.redirect_stdout(sys.stderr):
-        exec(compile(source, str(entry), "exec"), module)
-    cls = REGISTRY.get(node_type)
+        exec(compile(source, str(path), "exec"), module)
+    cls = _plugin_classes(module, node_type) if plugin_dir else REGISTRY.get(node_type)
     if cls is None:
         raise LookupError(f"节点 {node_type} 未注册")
+    if plugin_dir:
+        cls.plugin_dir = str(Path(plugin_dir).resolve())
     return cls
 
 
@@ -71,8 +96,10 @@ def _execute(payload: dict[str, Any]) -> Any:
     if not node_type:
         raise ValueError("缺少 node_type")
     data_dir = str(payload.get("data_dir") or "").strip()
+    plugin_dir = str(payload.get("plugin_dir") or "").strip()
+    entry = str(payload.get("entry") or "").strip()
     paths = AppPaths(root=Path(data_dir)) if data_dir else None
-    cls = _load_node_class(node_type)
+    cls = _load_node_class(node_type, plugin_dir, entry)
     instance = cls(**(payload.get("params") or {}))
     with contextlib.redirect_stdout(sys.stderr):
         return instance.run(payload.get("inputs") or {}, WorkerContext(paths))
