@@ -6,6 +6,6 @@ FastAPI 提供 REST 与 WebSocket；启动时只静态扫描 manifest，插件�
 上下文推进 DAG。
 """
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 APP_NAME = "FlowOrder"
 APP_TITLE = "流序 FlowOrder"
