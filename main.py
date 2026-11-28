@@ -42,6 +42,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--browser", action="store_true", help="改用系统默认浏览器打开"
     )
     parser.add_argument("--dev", action="store_true", help="开发模式（插件热重载）")
+    parser.add_argument(
+        "--safe-mode", action="store_true", help="启动独立安全模式（与主程序互斥）"
+    )
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="store_true", help="显示版本并退出")
     return parser.parse_args(argv)
@@ -204,6 +207,31 @@ def main(argv: list[str] | None = None) -> int:
     paths = AppPaths(root=data_dir, config_file=args.config)
     paths.ensure()
 
+    from backend.safe_mode import SafeModeError, SafeModeService
+
+    safe_mode = None
+    app_lock = None
+    if args.safe_mode:
+        safe_mode = SafeModeService(paths, version=__version__)
+        if safe_mode.app_running():
+            print("主程序正在运行，请先退出主程序再进入安全模式。")
+            return 5
+        try:
+            safe_mode.acquire()
+        except SafeModeError as exc:
+            print(f"无法进入安全模式：{exc}")
+            return 5
+    else:
+        app_lock = SafeModeService(paths, version=__version__)
+        if app_lock.safe_mode_running():
+            print("安全模式正在运行，请先退出安全模式再启动主程序。")
+            return 5
+        try:
+            app_lock.acquire_app_lock()
+        except SafeModeError as exc:
+            print(f"启动失败：{exc}")
+            return 5
+
     config, warnings = load_config(
         paths,
         cli_port=args.port,
@@ -233,9 +261,14 @@ def main(argv: list[str] | None = None) -> int:
     except PortError as exc:
         logger.error("%s", exc)
         print(f"启动失败：{exc}")
+        if app_lock is not None:
+            app_lock.release_app_lock()
+        if safe_mode is not None:
+            safe_mode.release()
         return 3
 
     ctx = _build_context(config, paths, __version__)
+    ctx.safe_mode = safe_mode
     ctx.active_port = port
     app = create_app(ctx)
     config_kwargs = dict(
@@ -274,10 +307,15 @@ def main(argv: list[str] | None = None) -> int:
             pass
         close_handlers()
         print(f"启动失败：{exc}")
+        if app_lock is not None:
+            app_lock.release_app_lock()
+        if safe_mode is not None:
+            safe_mode.release()
         return 4
 
     bind_port = _actual_port(server, port)
     url = f"http://127.0.0.1:{bind_port}"
+    window_url = f"{url}/safe-mode.html" if args.safe_mode else url
     ctx.config.server.port = bind_port
     ctx.active_port = bind_port
     logger.info("监听 %s", url)
@@ -292,10 +330,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.no_window:
             _serve_forever(thread)
         elif args.browser:
-            webbrowser.open(url)
+            webbrowser.open(window_url)
             _serve_forever(thread)
         else:
-            _open_window(ctx, url, thread)
+            _open_window(ctx, window_url, thread)
     except KeyboardInterrupt:
         logger.info("收到中断，准备退出")
     finally:
@@ -306,6 +344,10 @@ def main(argv: list[str] | None = None) -> int:
             pass
         thread.join(timeout=5.0)
         ctx.loader.close()
+        if safe_mode is not None:
+            safe_mode.release()
+        if app_lock is not None:
+            app_lock.release_app_lock()
         close_handlers()
     return 0
 

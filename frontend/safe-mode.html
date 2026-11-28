@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>流序 FlowOrder · 安全模式</title>
+  <style>
+    :root { color-scheme: dark; --bg:#050507; --panel:#0d0d12; --border:rgba(255,255,255,.12); --text:#f2f3f5; --muted:#9aa0a6; --red:#ff2047; --green:#11ff99; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:13px/1.55 "Segoe UI","Microsoft YaHei",sans-serif; }
+    main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+    h1 { font-size: 26px; margin: 0 0 4px; }
+    .eyebrow { color: var(--red); font: 11px/1 ui-monospace, Consolas, monospace; letter-spacing:.18em; }
+    .card { margin-top: 18px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+    .card h2 { font-size: 14px; margin: 0 0 10px; }
+    .card p { margin: 0 0 10px; color: var(--muted); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input[type=text], input[type=number] { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background:#08080b; color:var(--text); min-width: 220px; }
+    button { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; }
+    button.primary { border-color: rgba(255,255,255,.5); }
+    button.danger { border-color: rgba(255,32,71,.5); color: var(--red); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    pre { margin: 12px 0 0; padding: 12px; min-height: 120px; max-height: 320px; overflow:auto; border-radius: 8px; background:#08080b; color:#c9cdd2; font: 11.5px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+    .warn { color: var(--red); }
+    .ok { color: var(--green); }
+  </style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">SAFE MODE</div>
+  <h1>流序 · 独立安全模式</h1>
+  <p id="status" class="warn">正在读取状态…</p>
+
+  <section class="card">
+    <h2>端口</h2>
+    <p>修改下次启动端口；保存后需要重启主程序。</p>
+    <div class="row">
+      <input id="port" type="number" min="1" max="65535" placeholder="端口">
+      <button id="btn-port" class="primary">保存端口</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>插件</h2>
+    <p>临时禁用所有第三方插件（写回 packages.json 的 enabled:false），不会删除插件文件。</p>
+    <div class="row"><button id="btn-plugins" class="danger">禁用第三方插件</button></div>
+  </section>
+
+  <section class="card">
+    <h2>清理缓存</h2>
+    <p>只清理 cache / tmp / 日志，先备份到 <code>backups/</code>；不会动 templates、knowledge、databases。</p>
+    <div class="row">
+      <label class="row"><input id="confirm" type="checkbox"> 我已确认并知晓会先备份</label>
+      <button id="btn-cache" class="danger">清理缓存</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>更新</h2>
+    <p>检查 GitHub Release；下载固定到 <code>%USERPROFILE%\Downloads</code>，支持 SHA256 校验，失败不覆盖旧安装包。</p>
+    <div class="row">
+      <button id="btn-check" class="primary">检查更新</button>
+      <input id="asset-url" type="text" placeholder="安装包 https 地址">
+      <input id="asset-sha" type="text" placeholder="SHA256（可空）">
+      <button id="btn-download">下载更新</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>进程</h2>
+    <p>重启会先释放安全模式锁再启动主程序；退出只关闭安全模式。</p>
+    <div class="row">
+      <button id="btn-restart">重启主程序</button>
+      <button id="btn-exit" class="danger">退出安全模式</button>
+    </div>
+  </section>
+
+  <pre id="log"></pre>
+</main>
+<script>
+  const logEl = document.getElementById('log');
+  const statusEl = document.getElementById('status');
+  let status = null;
+
+  function log(message) {
+    const time = new Date().toLocaleTimeString();
+    logEl.textContent += `[${time}] ${typeof message === 'string' ? message : JSON.stringify(message, null, 2)}\n`;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  async function call(path, body) {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+    return data;
+  }
+
+  function applyStatus(data) {
+    status = data;
+    statusEl.className = 'ok';
+    statusEl.textContent = `安全模式运行中 · PID ${data.pid} · 数据目录 ${data.data_dir} · 版本 ${data.version}`;
+    document.getElementById('port').value = data.port || '';
+  }
+
+  async function refresh() {
+    try {
+      const data = await fetch('/api/safe-mode/status').then((r) => r.json());
+      if (!data.ok) throw new Error(data.detail || '状态未知');
+      applyStatus(data);
+    } catch (error) {
+      statusEl.className = 'warn';
+      statusEl.textContent = `无法读取安全模式状态：${error.message}`;
+    }
+  }
+
+  document.getElementById('btn-port').onclick = async () => {
+    const port = Number(document.getElementById('port').value);
+    try { log(await call('/api/safe-mode/port', { port })); } catch (e) { log('失败：' + e.message); }
+  };
+  document.getElementById('btn-plugins').onclick = async () => {
+    try { log(await call('/api/safe-mode/plugins/disable')); } catch (e) { log('失败：' + e.message); }
+  };
+  document.getElementById('btn-cache').onclick = async () => {
+    if (!document.getElementById('confirm').checked) { log('请先勾选确认'); return; }
+    try { log(await call('/api/safe-mode/cache/clear', { confirm: true })); } catch (e) { log('失败：' + e.message); }
+  };
+  document.getElementById('btn-check').onclick = async () => {
+    try {
+      const data = await call('/api/safe-mode/update/check');
+      log(data);
+      if (data.asset) {
+        document.getElementById('asset-url').value = data.asset.url || '';
+        document.getElementById('asset-sha').value = data.asset.sha256 || '';
+      }
+    } catch (e) { log('失败：' + e.message); }
+  };
+  document.getElementById('btn-download').onclick = async () => {
+    const url = document.getElementById('asset-url').value.trim();
+    const sha256 = document.getElementById('asset-sha').value.trim();
+    try { log(await call('/api/safe-mode/update/download', { url, sha256 })); } catch (e) { log('失败：' + e.message); }
+  };
+  document.getElementById('btn-restart').onclick = async () => {
+    try { log(await call('/api/safe-mode/restart', { args: [] })); } catch (e) { log('失败：' + e.message); }
+  };
+  document.getElementById('btn-exit').onclick = async () => {
+    try { log(await call('/api/safe-mode/exit')); } catch (e) { log('失败：' + e.message); }
+  };
+
+  refresh();
+</script>
+</body>
+</html>

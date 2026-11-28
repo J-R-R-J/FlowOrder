@@ -35,6 +35,7 @@ class AppContext:
     active_port: int = 0
     approvals: Any = None
     security: Any = None
+    safe_mode: Any = None
 
     @property
     def frontend_dir(self) -> Path:
