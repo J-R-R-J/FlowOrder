@@ -370,7 +370,7 @@ function securityDirs(state) {
   const area = document.createElement('textarea');
   area.rows = 3;
   area.value = (state.allowed_write_dirs || []).join('\n');
-  area.placeholder = '例如：J:/Agent_Workspace/FlowOrder/outputs';
+  area.placeholder = '例如：D:/FlowOrderData/outputs';
   const save = approvalElement('button', 'btn subtle small', '保存可写目录');
   save.type = 'button';
   save.addEventListener('click', async () => {
