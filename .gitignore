@@ -49,3 +49,11 @@ Thumbs.db
 node_modules/
 
 re.txt
+
+# P0：以下内容只在本地保留，不推送
+tests/
+installer/
+DESIGN.md
+PLUGIN.md
+floworder.spec
+docs/installer.md

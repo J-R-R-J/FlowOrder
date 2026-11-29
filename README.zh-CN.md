@@ -6,7 +6,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6)](https://github.com/J-R-R-J/FlowOrder)
 [![Python](https://img.shields.io/badge/python-3.13-3776AB)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-665%20passing-11ff99)](https://github.com/J-R-R-J/FlowOrder)
-[![Plugins](https://img.shields.io/badge/plugins-Python%20%2B%20HTML-8A2BE2)](PLUGIN.md)
+[![Plugins](https://img.shields.io/badge/plugins-Python%20%2B%20HTML-8A2BE2)]
 
 [English](README.md) | **简体中文**
 
@@ -33,7 +33,7 @@ python main.py
 - 模板：在「模板」页打开内置或已保存流程。
 - 模型与密钥：「设置 → 模型与密钥」（Windows DPAPI 加密，接口只返回掩码）。
 - 审批：「审批」页的权限矩阵（只读 / 指定目录 / 完全 × 人工 / 自动 AI）、一次性越权、可审计的豁免模式。
-- 插件：把目录放进数据目录 `nodes/`，或在 `nodes/packages.json` 声明导入目录；详见 [PLUGIN.md](PLUGIN.md)。
+- 插件：把目录放进数据目录 `nodes/`，或在 `nodes/packages.json` 声明导入目录；
 - 维护：运行 `FlowOrder.exe --safe-mode` 改端口、临时禁用插件、清缓存、检查更新。
 
 ## v0.7.0 新增
@@ -49,7 +49,4 @@ python main.py
 
 ## 文档
 
-- [插件开发](PLUGIN.md)
 - [安全模式](docs/safe-mode.md)
-- [安装器](docs/installer.md)
-- [DevSidecar 移植说明](docs/devsidecar-port.md)

@@ -6,7 +6,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6)](https://github.com/J-R-R-J/FlowOrder)
 [![Python](https://img.shields.io/badge/python-3.13-3776AB)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-665%20passing-11ff99)](https://github.com/J-R-R-J/FlowOrder)
-[![Plugins](https://img.shields.io/badge/plugins-Python%20%2B%20HTML-8A2BE2)](PLUGIN.md)
+[![Plugins](https://img.shields.io/badge/plugins-Python%20%2B%20HTML-8A2BE2)]
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -33,7 +33,7 @@ python main.py
 - Templates: open a built-in or saved workflow from **Templates**.
 - Models & keys: **Settings → Models & Keys** (Windows DPAPI encrypted, masked in API).
 - Tools & approval: **Approvals** — permission matrix (read-only / scoped / full) × approval mode (human / auto-AI), one-shot escalations, audited bypass mode.
-- Plugins: drop a folder into the data directory `nodes/`, or declare packages in `nodes/packages.json`. See [PLUGIN.md](PLUGIN.md).
+- Plugins: drop a folder into the data directory `nodes/`, or declare packages in `nodes/packages.json`. 
 - Maintenance: run `FlowOrder.exe --safe-mode` for port changes, plugin disable, cache cleanup and update checks.
 
 ## v0.7.0 highlights
@@ -49,10 +49,7 @@ python main.py
 
 ## Docs
 
-- [Plugin development](PLUGIN.md)
 - [Safety mode](docs/safe-mode.md)
-- [Installer](docs/installer.md)
-- [DevSidecar port notes](docs/devsidecar-port.md)
 
 ## Repository layout
 
@@ -62,6 +59,4 @@ backend/           FastAPI app, executor, sandbox, tools, security
 builtin_nodes/     built-in node plugins (Python)
 frontend/          ES-module UI, safe-mode page
 templates/         built-in workflow templates
-tests/             unittest suite
-installer/         Inno Setup script + asInvoker manifest
 ```
