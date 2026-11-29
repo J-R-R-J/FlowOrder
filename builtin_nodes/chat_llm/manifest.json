@@ -1,32 +1,91 @@
 {
   "id": "chat_llm",
   "name": "对话大模型",
-  "description": "通用 Chat Completion 节点：接收 messages 数组或提示词，调用 OpenAI 兼容模型，输出文本、用量与结束原因。",
+  "description": "通用 Chat Completion：接收 messages、提示词或技能文本（system），输出文本、用量与结束原因。",
   "category": "AI 模型",
   "icon": "◈",
   "version": "0.1.0",
   "entry": "main.py",
   "entry_class": "ChatLLMNode",
   "input_ports": [
-    {"name": "messages", "type": "array", "label": "消息数组"},
-    {"name": "input", "type": "any", "label": "输入 / 提示词"}
+    {
+      "name": "messages",
+      "type": "array",
+      "label": "消息数组"
+    },
+    {
+      "name": "input",
+      "type": "any",
+      "label": "输入 / 提示词"
+    },
+    {
+      "name": "system",
+      "type": "string",
+      "label": "系统提示词 / 技能"
+    }
   ],
   "output_ports": [
-    {"name": "text", "type": "string", "label": "回复"},
-    {"name": "usage", "type": "dict", "label": "用量"},
-    {"name": "finish_reason", "type": "string", "label": "结束原因"},
-    {"name": "model", "type": "string", "label": "模型"}
+    {
+      "name": "text",
+      "type": "string",
+      "label": "回复"
+    },
+    {
+      "name": "usage",
+      "type": "dict",
+      "label": "用量"
+    },
+    {
+      "name": "finish_reason",
+      "type": "string",
+      "label": "结束原因"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "label": "模型"
+    }
   ],
   "params_schema": {
     "type": "object",
     "properties": {
-      "provider": {"type": "string", "title": "提供商（留空用默认）", "default": ""},
-      "model": {"type": "string", "title": "模型（留空用默认）", "default": ""},
-      "system_prompt": {"type": "string", "title": "系统提示词", "format": "textarea", "default": ""},
-      "prompt": {"type": "string", "title": "用户提示词", "format": "textarea", "default": "{{input}}"},
-      "temperature": {"type": "number", "title": "温度", "default": 0.7},
-      "max_tokens": {"type": "integer", "title": "最大 Token", "default": 1024},
-      "json_mode": {"type": "boolean", "title": "JSON 输出模式", "default": false}
+      "provider": {
+        "type": "string",
+        "title": "提供商（留空用默认）",
+        "default": ""
+      },
+      "model": {
+        "type": "string",
+        "title": "模型（留空用默认）",
+        "default": ""
+      },
+      "system_prompt": {
+        "type": "string",
+        "title": "系统提示词",
+        "format": "textarea",
+        "default": ""
+      },
+      "prompt": {
+        "type": "string",
+        "title": "用户提示词",
+        "format": "textarea",
+        "default": "{{input}}"
+      },
+      "temperature": {
+        "type": "number",
+        "title": "温度",
+        "default": 0.7
+      },
+      "max_tokens": {
+        "type": "integer",
+        "title": "最大 Token",
+        "default": 1024
+      },
+      "json_mode": {
+        "type": "boolean",
+        "title": "JSON 输出模式",
+        "default": false
+      }
     }
   }
 }

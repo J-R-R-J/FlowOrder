@@ -6,6 +6,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D6)](https://github.com/J-R-R-J/FlowOrder)
 [![Python](https://img.shields.io/badge/python-3.13-3776AB)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-665%20passing-11ff99)](https://github.com/J-R-R-J/FlowOrder)
+[![License: MPL 2.0](https://img.shields.io/badge/license-MPL%202.0-blue)](LICENSE)
 [![Plugins](https://img.shields.io/badge/plugins-Python%20%2B%20HTML-8A2BE2)]
 
 [English](README.md) | **简体中文**
@@ -50,3 +51,7 @@ python main.py
 ## 文档
 
 - [安全模式](docs/safe-mode.md)
+
+## 许可证
+
+Mozilla Public License 2.0，见 [LICENSE](LICENSE)。

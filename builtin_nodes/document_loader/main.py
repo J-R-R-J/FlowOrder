@@ -10,11 +10,21 @@ from xml.etree import ElementTree
 from backend.node_base import BaseNode, PortSpec, register
 from backend.safe_path import SafePathError, read_bytes
 
-MAX_ENBX_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_XML_BYTES = 8 * 1024 * 1024
 MAX_IMAGES = 50
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+
+# 每种包格式：文本条目匹配 + 需要提取的 XML 标签
+ARCHIVE_FORMATS: dict[str, dict[str, Any]] = {
+    ".docx": {"prefixes": ("word/document.xml",), "tag": "t"},
+    ".pptx": {"prefixes": ("ppt/slides/slide",), "tag": "t"},
+    ".xlsx": {"prefixes": ("xl/sharedStrings.xml", "xl/worksheets/sheet"), "tag": "t"},
+    ".enbx": {"prefixes": ("Slides/Slide",), "tag": "Text"},
+    ".epub": {"suffixes": (".xhtml", ".html", ".htm"), "tag": None},
+    ".zip": {"suffixes": (".xml", ".xhtml", ".html", ".htm", ".txt", ".md"), "tag": None},
+}
 
 
 def _target_text(params: dict[str, Any], inputs: dict[str, Any]) -> str:
@@ -54,20 +64,20 @@ def _safe_entry(name: str) -> bool:
     return bool(text) and not text.startswith("/") and ".." not in text.split("/") and ":" not in text
 
 
-def _slide_key(name: str) -> tuple[int, str]:
+def _natural_key(name: str) -> tuple[int, str]:
     stem = Path(name).stem
     digits = "".join(ch for ch in stem if ch.isdigit())
     return (int(digits) if digits else 0, name)
 
 
-def _slide_texts(payload: bytes) -> list[str]:
+def _entry_text(payload: bytes, tag: str | None) -> list[str]:
     try:
         root = ElementTree.fromstring(payload)
     except ElementTree.ParseError:
         return []
     values: list[str] = []
     for node in root.iter():
-        if node.tag.rsplit("}", 1)[-1] != "Text":
+        if tag is not None and node.tag.rsplit("}", 1)[-1] != tag:
             continue
         text = " ".join(str(node.text or "").replace("\r", " ").split())
         if text and (not values or values[-1] != text):
@@ -75,24 +85,38 @@ def _slide_texts(payload: bytes) -> list[str]:
     return values
 
 
-def _enbx_text(archive: zipfile.ZipFile) -> tuple[str, int]:
-    names = [name for name in archive.namelist() if name.lower().endswith(".xml")]
-    slides = sorted(
-        (name for name in names if Path(name).stem.startswith("Slide")),
-        key=_slide_key,
-    )
+def _select_entries(archive: zipfile.ZipFile, suffix: str) -> list[str]:
+    rule = ARCHIVE_FORMATS.get(suffix) or ARCHIVE_FORMATS[".zip"]
+    names = [name for name in archive.namelist() if not name.endswith("/")]
+    if rule.get("prefixes"):
+        selected = [name for name in names if any(name.startswith(p) for p in rule["prefixes"])]
+    else:
+        selected = [name for name in names if Path(name).suffix.lower() in rule["suffixes"]]
+    return sorted(selected, key=_natural_key)
+
+
+def _archive_text(archive: zipfile.ZipFile, suffix: str) -> tuple[str, int]:
+    rule = ARCHIVE_FORMATS.get(suffix) or ARCHIVE_FORMATS[".zip"]
     blocks: list[str] = []
-    for name in slides:
+    count = 0
+    for name in _select_entries(archive, suffix):
         info = archive.getinfo(name)
         if info.file_size > MAX_XML_BYTES:
             continue
-        blocks.extend(_slide_texts(archive.read(name)))
-    return "\n\n".join(blocks), len(slides)
+        blocks.extend(_entry_text(archive.read(name), rule.get("tag")))
+        count += 1
+    return "\n\n".join(blocks), count
 
 
-def _write_images(archive: zipfile.ZipFile, root: Path) -> list[str]:
-    outputs = (root / "outputs" / "enbx").resolve()
+def _image_folder(root: Path, suffix: str) -> Path:
+    name = "enbx" if suffix == ".enbx" else "extracted"
+    outputs = (root / "outputs" / name).resolve()
     outputs.mkdir(parents=True, exist_ok=True)
+    return outputs
+
+
+def _write_images(archive: zipfile.ZipFile, root: Path, suffix: str) -> list[str]:
+    outputs = _image_folder(root, suffix)
     written: list[str] = []
     names = [name for name in archive.namelist() if Path(name).suffix.lower() in IMAGE_SUFFIXES]
     for name in sorted(names):
@@ -101,9 +125,9 @@ def _write_images(archive: zipfile.ZipFile, root: Path) -> list[str]:
         info = archive.getinfo(name)
         if info.file_size > MAX_IMAGE_BYTES:
             continue
-        suffix = Path(name).suffix.lower()
+        suffix_name = Path(name).suffix.lower()
         digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:12]
-        target = outputs / f"{digest}{suffix}"
+        target = outputs / f"{digest}{suffix_name}"
         try:
             target.relative_to(outputs)
         except ValueError:
@@ -113,22 +137,25 @@ def _write_images(archive: zipfile.ZipFile, root: Path) -> list[str]:
     return written
 
 
-def _read_enbx(data: bytes, root: Path) -> tuple[str, dict[str, Any]]:
+def _read_archive(data: bytes, root: Path, suffix: str) -> tuple[str, dict[str, Any]]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
-        raise ValueError(f"不是有效的 .enbx 包：{exc}") from exc
+        raise ValueError(f"不是有效的 {suffix or '压缩'} 包：{exc}") from exc
     with archive:
         if archive.testzip() is not None:
-            raise ValueError(".enbx 包内文件校验失败")
-        text, slide_count = _enbx_text(archive)
-        images = _write_images(archive, root)
-    return text, {
-        "format": "enbx",
-        "slides": slide_count,
+            raise ValueError("压缩包内文件校验失败")
+        text, count = _archive_text(archive, suffix)
+        images = _write_images(archive, root, suffix)
+    metadata: dict[str, Any] = {
+        "format": (suffix or ".zip").lstrip("."),
+        "entries": count,
         "images": images,
         "image_count": len(images),
     }
+    if suffix == ".enbx":
+        metadata["slides"] = count
+    return text, metadata
 
 
 def _require_root(context: Any) -> Path:
@@ -151,7 +178,7 @@ def _limit_chars(text: str, metadata: dict[str, Any], params: dict[str, Any]) ->
 class DocumentLoaderNode(BaseNode):
     type_name = "document_loader"
     display_name = "文档加载"
-    description = "读取 UTF-8 文本/JSON/Markdown 或 .enbx 课件包（文本+图片），输出标准文档对象；损坏的包降级为空文本并记录错误。"
+    description = "读取 UTF-8 文本/JSON/Markdown，或 docx/pptx/xlsx/enbx/epub/zip 包中的文本与图片；解析失败降级为空文本并记录错误。"
     category = "数据"
     icon = "▤"
     input_ports = [
@@ -163,7 +190,7 @@ class DocumentLoaderNode(BaseNode):
         PortSpec("count", "integer", "文档数"),
         PortSpec("text", "string", "文本"),
         PortSpec("metadata", "dict", "元数据"),
-        PortSpec("images", "array", "课件图片"),
+        PortSpec("images", "array", "提取的图片"),
     ]
     params_schema = {
         "type": "object",
@@ -210,26 +237,19 @@ class DocumentLoaderNode(BaseNode):
         if str(self.params.get("text") or "").strip():
             data = source.encode("utf-8")
             return source, [], {"source": "params", "bytes": len(data)}
-        limit = MAX_ENBX_BYTES if str(source).lower().endswith(".enbx") else 2 * 1024 * 1024
+        suffix = Path(source).suffix.lower()
+        is_archive = suffix in ARCHIVE_FORMATS
+        limit = MAX_ARCHIVE_BYTES if is_archive else 2 * 1024 * 1024
         data, metadata = _load_file(source, root, max_bytes=limit)
-        text, images = self._read_source(source, data, root, metadata, context)
-        return text, images, metadata
-
-    @staticmethod
-    def _read_source(
-        source: str,
-        data: bytes,
-        root: Path,
-        metadata: dict[str, Any],
-        context: Any,
-    ) -> tuple[str, list[str]]:
-        if not str(source).lower().endswith(".enbx"):
-            return _decode(data), []
+        if not is_archive:
+            return _decode(data), [], metadata
         try:
-            text, extra = _read_enbx(data, root)
+            text, extra = _read_archive(data, root, suffix)
         except (ValueError, OSError, zipfile.BadZipFile) as exc:
-            metadata["enbx_error"] = f"{type(exc).__name__}: {exc}"
-            context.log("", f".enbx 解析失败，已降级为空文本：{exc}", "warning")
-            return "", []
+            metadata["extract_error"] = f"{type(exc).__name__}: {exc}"
+            if suffix == ".enbx":
+                metadata["enbx_error"] = metadata["extract_error"]
+            context.log("", f"{suffix} 解析失败，已降级为空文本：{exc}", "warning")
+            return "", [], metadata
         metadata.update(extra)
-        return text, list(extra.get("images") or [])
+        return text, list(extra.get("images") or []), metadata

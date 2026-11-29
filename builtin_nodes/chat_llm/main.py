@@ -34,11 +34,32 @@ def _clean_messages(raw: Any) -> list[dict[str, str]]:
     return messages
 
 
+def _system_text(params: dict[str, Any], inputs: dict[str, Any]) -> str:
+    override = str(inputs.get("system") or "").strip()
+    if override:
+        return override
+    return render_template(str(params.get("system_prompt") or ""), inputs).strip()
+
+
+def _merge_system(
+    messages: list[dict[str, str]], override: str, system: str
+) -> list[dict[str, str]]:
+    if override:
+        return [
+            {"role": "system", "content": override},
+            *[item for item in messages if item.get("role") != "system"],
+        ]
+    if system and not any(item.get("role") == "system" for item in messages):
+        return [{"role": "system", "content": system}, *messages]
+    return messages
+
+
 def _build_messages(params: dict[str, Any], inputs: dict[str, Any]) -> list[dict[str, str]]:
     messages = _clean_messages(inputs.get("messages"))
+    override = str(inputs.get("system") or "").strip()
+    system = _system_text(params, inputs)
     if messages:
-        return messages
-    system = render_template(str(params.get("system_prompt") or ""), inputs).strip()
+        return _merge_system(messages, override, system)
     prompt = render_template(str(params.get("prompt") or "{{input}}"), inputs).strip()
     if prompt == "{{input}}":
         prompt = input_text(inputs).strip()
@@ -63,6 +84,7 @@ class ChatLLMNode(BaseNode):
     input_ports = [
         PortSpec("messages", "array", "消息数组"),
         PortSpec("input", "any", "输入 / 提示词"),
+        PortSpec("system", "string", "系统提示词 / 技能"),
     ]
     output_ports = [
         PortSpec("text", "string", "回复"),

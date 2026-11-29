@@ -1,10 +1,10 @@
 {
   "id": "document_loader",
   "name": "文档加载",
-  "description": "读取 UTF-8 文本/JSON/Markdown 或 .enbx 课件包（文本+图片），输出标准文档对象；损坏的包降级为空文本并记录错误。",
+  "description": "读取 UTF-8 文本/JSON/Markdown，或 docx/pptx/xlsx/enbx/epub/zip 包中的文本与图片；解析失败降级为空文本并记录错误。",
   "category": "数据",
   "icon": "▤",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "entry": "main.py",
   "entry_class": "DocumentLoaderNode",
   "input_ports": [

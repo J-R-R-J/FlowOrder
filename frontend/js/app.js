@@ -176,20 +176,37 @@ async function renderPluginUi() {
     return;
   }
   if (!tabs.length) {
+    frame.hidden = true;
+    frame.style.display = 'none';
+    frame.removeAttribute('src');
     nav.replaceChildren(
       approvalElement(
         'p',
-        'page-note',
-        '没有插件提供标签页。插件需在 manifest 声明 permissions:["ui"] 与 ui.tab.entry。',
+        'page-note plugin-empty',
+        '没有插件提供标签页。插件需在 manifest 声明 permissions:["ui"] 与 ui.tab.entry；只有设置项的插件请到「设置 → 插件设置」。',
       ),
     );
-    frame.removeAttribute('src');
     return;
   }
-  const open = (tab, button) => {
-    frame.src = tab.url;
+  frame.hidden = true;
+  frame.style.display = 'none';
+  const showError = (message) => {
+    frame.hidden = true;
+    frame.style.display = 'none';
+    nav.append(approvalElement('p', 'page-note warn', message));
+  };
+  const open = async (tab, button) => {
     for (const item of nav.querySelectorAll('button')) {
       item.classList.toggle('active', item === button);
+    }
+    try {
+      const response = await fetch(tab.url, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      frame.hidden = false;
+      frame.style.display = 'block';
+      frame.src = tab.url;
+    } catch (error) {
+      showError(`插件页加载失败：${error.message}`);
     }
   };
   nav.replaceChildren(
@@ -205,7 +222,7 @@ async function renderPluginUi() {
     }),
   );
   const first = nav.querySelector('button');
-  if (first) open(tabs[0], first);
+  if (first) void open(tabs[0], first);
 }
 
 function approvalElement(tag, className, text) {
