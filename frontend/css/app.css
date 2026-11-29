@@ -1270,6 +1270,9 @@ body.lightbox-open { overflow: hidden; }
 [data-theme="light"] .settings-tab:hover { background: rgba(0, 0, 0, 0.04); }
 [data-theme="light"] .settings-tab.active { background: rgba(0, 0, 0, 0.06); }
 .settings-content { min-width: 0; max-width: 960px; display: flex; flex-direction: column; gap: 16px; }
+#settings-content[hidden] { display: none; }
+#settings-devsidecar { grid-column: 2; }
+#settings-devsidecar[hidden] { display: none; }
 
 .settings-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
 .settings-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px; border-bottom: 1px solid var(--border-soft); }
@@ -1447,6 +1450,7 @@ body.lightbox-open { overflow: hidden; }
   .settings-layout { grid-template-columns: 1fr; }
   .settings-nav { position: static; flex-direction: row; overflow-x: auto; }
   .settings-tab { width: auto; white-space: nowrap; }
+  #settings-devsidecar { grid-column: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }

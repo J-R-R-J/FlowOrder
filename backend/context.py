@@ -36,6 +36,7 @@ class AppContext:
     approvals: Any = None
     security: Any = None
     safe_mode: Any = None
+    devsidecar: Any = None
 
     @property
     def frontend_dir(self) -> Path:

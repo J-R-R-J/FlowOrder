@@ -115,6 +115,7 @@ export class SettingsView {
       meta: null,
     };
     this.restartFields = new Set();
+    this.devsidecar = { status: null, busy: false };
     this.bind();
   }
 
@@ -124,6 +125,7 @@ export class SettingsView {
       if (tab) this.show(tab.dataset.section);
     });
     document.getElementById('btn-settings-refresh')?.addEventListener('click', () => this.reload());
+    this.bindDevSidecar();
   }
 
   async show(section = this.section) {
@@ -131,6 +133,7 @@ export class SettingsView {
     for (const tab of this.nav.querySelectorAll('[data-section]')) {
       tab.classList.toggle('active', tab.dataset.section === section);
     }
+    this.toggleDevSidecar(section);
     if (!this.data.config) {
       await this.reload();
       return;
@@ -175,6 +178,11 @@ export class SettingsView {
   }
 
   render() {
+    if (this.section === 'devsidecar') {
+      // 增强模式面板是 index.html 里的静态 section，不参与其它设置的动态渲染
+      this.root.replaceChildren();
+      return;
+    }
     const views = {
       providers: () => this.renderProviders(),
       network: () => this.renderNetwork(),
@@ -185,6 +193,160 @@ export class SettingsView {
       about: () => this.renderAbout(),
     };
     this.root.replaceChildren((views[this.section] || views.providers)());
+  }
+
+  // ------------------------------------------------------------------
+  // 增强模式（DevSidecar）
+  // ------------------------------------------------------------------
+  toggleDevSidecar(section) {
+    const panel = document.getElementById('settings-devsidecar');
+    if (!panel) return;
+    const active = section === 'devsidecar';
+    panel.hidden = !active;
+    this.root.hidden = active;
+    if (active) void this.refreshDevSidecar();
+  }
+
+  devsidecarError(text = '') {
+    const node = document.getElementById('devsidecar-error');
+    if (node) node.textContent = text;
+  }
+
+  async devsidecarRequest(path, payload, method = 'POST') {
+    const options = {
+      method,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    };
+    if (payload !== undefined) options.body = JSON.stringify(payload);
+    let response;
+    try {
+      response = await fetch(path, options);
+    } catch (error) {
+      throw new Error(`无法连接后端：${error.message}`);
+    }
+    const text = await response.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { detail: text };
+    }
+    if (!response.ok) throw new Error(data?.detail || `请求失败（HTTP ${response.status}）`);
+    return data || {};
+  }
+
+  async devsidecarAction(label, action) {
+    if (this.devsidecar.busy) return null;
+    this.devsidecar.busy = true;
+    this.devsidecarError('');
+    try {
+      return await action();
+    } catch (error) {
+      this.devsidecarError(`${label}失败：${error.message}`);
+      this.notify(`${label}失败：${error.message}`, 'error');
+      return null;
+    } finally {
+      this.devsidecar.busy = false;
+    }
+  }
+
+  applyDevSidecarStatus(status) {
+    this.devsidecar.status = status;
+    const statusLine = document.getElementById('devsidecar-status');
+    const unlock = document.getElementById('devsidecar-unlock');
+    const systemProxy = document.getElementById('devsidecar-system-proxy');
+    const parts = [
+      status.running ? `代理运行中（127.0.0.1:${status.port}）` : '代理未运行',
+      status.enhanced_enabled ? '增强模式已解锁' : '增强模式未解锁',
+      status.system_proxy_enabled ? '系统代理已接管' : '系统代理未接管',
+    ];
+    if (statusLine) statusLine.textContent = parts.join(' · ');
+    if (unlock) unlock.checked = Boolean(status.enhanced_enabled);
+    if (systemProxy) systemProxy.checked = Boolean(status.system_proxy_enabled);
+    const firstError = Array.isArray(status.errors) ? status.errors[0] : '';
+    this.devsidecarError(firstError || '');
+  }
+
+  async refreshDevSidecar() {
+    try {
+      const status = await this.devsidecarRequest('/api/devsidecar/status', undefined, 'GET');
+      this.applyDevSidecarStatus(status);
+    } catch (error) {
+      this.devsidecarError(`读取状态失败：${error.message}`);
+    }
+  }
+
+  async startDevSidecar() {
+    const result = await this.devsidecarAction('启动代理', () =>
+      this.devsidecarRequest('/api/devsidecar/start', {}),
+    );
+    if (!result) return;
+    this.applyDevSidecarStatus(result);
+    this.notify('DevSidecar 代理已启动', 'success');
+  }
+
+  async stopDevSidecar() {
+    const result = await this.devsidecarAction('停止代理', () =>
+      this.devsidecarRequest('/api/devsidecar/stop', {}),
+    );
+    if (!result) return;
+    this.applyDevSidecarStatus(result);
+    this.notify('DevSidecar 代理已停止', 'success');
+  }
+
+  async setDevSidecarEnhanced(enabled) {
+    const result = await this.devsidecarAction(enabled ? '解锁增强模式' : '上锁增强模式', () =>
+      this.devsidecarRequest('/api/devsidecar/enhanced', { enabled }),
+    );
+    const box = document.getElementById('devsidecar-unlock');
+    if (!result) {
+      if (box) box.checked = !enabled;
+      return;
+    }
+    this.applyDevSidecarStatus(result);
+    this.notify(enabled ? '增强模式已解锁' : '增强模式已上锁', 'success');
+  }
+
+  async toggleDevSidecarSystemProxy(enabled) {
+    const confirmed = await this.confirm(
+      enabled ? '接管系统代理？' : '恢复系统代理？',
+      enabled
+        ? '将把 Windows 系统代理指向本机 DevSidecar 端口，所有程序的网络出口会随之改变；停止代理时会自动恢复原值。'
+        : '将把 Windows 系统代理恢复到接管前的设置。',
+      { confirmText: enabled ? '确认接管' : '确认恢复' },
+    );
+    const box = document.getElementById('devsidecar-system-proxy');
+    if (!confirmed) {
+      if (box) box.checked = !enabled;
+      return;
+    }
+    const result = await this.devsidecarAction('切换系统代理', () =>
+      this.devsidecarRequest('/api/devsidecar/system-proxy', { enabled, confirm: true }),
+    );
+    if (!result) {
+      if (box) box.checked = !enabled;
+      return;
+    }
+    this.applyDevSidecarStatus(result);
+    this.notify(enabled ? '系统代理已接管' : '系统代理已恢复', 'success');
+  }
+
+  bindDevSidecar() {
+    document.getElementById('devsidecar-refresh')?.addEventListener('click', () => {
+      void this.refreshDevSidecar();
+    });
+    document.getElementById('devsidecar-start')?.addEventListener('click', () => {
+      void this.startDevSidecar();
+    });
+    document.getElementById('devsidecar-stop')?.addEventListener('click', () => {
+      void this.stopDevSidecar();
+    });
+    document.getElementById('devsidecar-unlock')?.addEventListener('change', (event) => {
+      void this.setDevSidecarEnhanced(event.target.checked);
+    });
+    document.getElementById('devsidecar-system-proxy')?.addEventListener('change', (event) => {
+      void this.toggleDevSidecarSystemProxy(event.target.checked);
+    });
   }
 
   renderPlugins() {

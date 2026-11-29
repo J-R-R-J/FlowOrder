@@ -305,6 +305,8 @@ def _prepare_matplotlib() -> None:
     try:
         import matplotlib
         from matplotlib import font_manager  # noqa: F401 - 预加载字体缓存，避免算进 3 秒超时
+        from matplotlib import figure  # noqa: F401 - 预加载 Figure，避免首次渲染超时
+        from matplotlib.backends import backend_agg  # noqa: F401 - 预加载 Agg 后端，避免首次渲染超时
         matplotlib.use("Agg")
     except Exception: return  # noqa: BLE001
 def _snippet(text: str, limit: int = 80) -> str:

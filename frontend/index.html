@@ -386,9 +386,45 @@
             <button class="settings-tab" data-section="storage"><svg class="icon"><use href="#i-folder"></use></svg>数据与存储</button>
             <button class="settings-tab" data-section="runtime"><svg class="icon"><use href="#i-settings"></use></svg>运行与外观</button>
             <button class="settings-tab" data-section="plugins"><svg class="icon"><use href="#i-grid"></use></svg>插件设置</button>
+            <button class="settings-tab" data-section="devsidecar"><svg class="icon"><use href="#i-shield"></use></svg>增强模式</button>
             <button class="settings-tab" data-section="about"><svg class="icon"><use href="#i-info"></use></svg>关于</button>
           </nav>
           <div id="settings-content" class="settings-content"></div>
+          <section id="settings-devsidecar" class="settings-content" hidden>
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <div>
+                  <h2>增强模式（DevSidecar）</h2>
+                  <p>本地转发与系统代理；按规则直连 / 拦截 / 经上游代理转发。HTTPS 仅做 CONNECT 隧道透传，不做 TLS 解密。</p>
+                </div>
+                <span id="devsidecar-status" class="settings-note">状态未读取</span>
+              </div>
+              <div class="settings-card-body">
+                <div class="settings-grid">
+                  <div class="settings-field">
+                    <label>增强模式解锁</label>
+                    <div class="field-check">
+                      <input id="devsidecar-unlock" type="checkbox">
+                      <span>解锁后才能启动代理；对应 setting.json 的 overwall 开关。</span>
+                    </div>
+                  </div>
+                  <div class="settings-field">
+                    <label>系统代理</label>
+                    <div class="field-check">
+                      <input id="devsidecar-system-proxy" type="checkbox">
+                      <span>把 Windows 系统代理指向本地转发端口；修改前会二次确认，停止时恢复原值。</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-actions">
+                  <button id="devsidecar-start" class="btn primary" type="button">启动代理</button>
+                  <button id="devsidecar-stop" class="btn subtle" type="button">停止代理</button>
+                  <button id="devsidecar-refresh" class="btn subtle" type="button">刷新状态</button>
+                </div>
+                <div id="devsidecar-error" class="settings-note" role="status"></div>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
     </div>
