@@ -164,32 +164,40 @@ function showView(name, { updateHash = true } = {}) {
 async function renderPluginUi() {
   const nav = document.getElementById('plugin-ui-nav');
   const frame = document.getElementById('plugin-ui-frame');
-  if (!nav || !frame) return;
-  nav.replaceChildren(approvalElement('p', 'page-note', '正在读取插件页…'));
+  const layout = document.getElementById('plugin-ui-layout');
+  const empty = document.getElementById('plugin-ui-empty');
+  if (!nav || !frame || !layout || !empty) return;
+  const hideFrame = () => {
+    frame.hidden = true;
+    frame.style.display = 'none';
+    frame.removeAttribute('src');
+  };
+  const showOnly = (message) => {
+    layout.hidden = true;
+    empty.hidden = false;
+    empty.textContent = message;
+    nav.replaceChildren();
+    hideFrame();
+  };
+  showOnly('正在读取插件页…');
   let tabs = [];
   try {
     const data = await api.pluginTabs();
     tabs = Array.isArray(data.tabs) ? data.tabs : [];
   } catch (error) {
-    nav.replaceChildren(approvalElement('p', 'page-note', `读取失败：${error.message}`));
-    frame.removeAttribute('src');
+    showOnly(`读取插件页失败：${error.message}`);
     return;
   }
   if (!tabs.length) {
-    frame.hidden = true;
-    frame.style.display = 'none';
-    frame.removeAttribute('src');
-    nav.replaceChildren(
-      approvalElement(
-        'p',
-        'page-note plugin-empty',
-        '没有插件提供标签页。插件需在 manifest 声明 permissions:["ui"] 与 ui.tab.entry；只有设置项的插件请到「设置 → 插件设置」。',
-      ),
+    showOnly(
+      '没有插件提供标签页。插件需在 manifest 声明 permissions:["ui"] 与 ui.tab.entry；只有设置项的插件请到「设置 → 插件设置」。',
     );
     return;
   }
-  frame.hidden = true;
-  frame.style.display = 'none';
+  empty.hidden = true;
+  empty.textContent = '';
+  layout.hidden = false;
+  hideFrame();
   const showError = (message) => {
     frame.hidden = true;
     frame.style.display = 'none';
@@ -550,7 +558,7 @@ function bindToolbar() {
   document.getElementById('btn-save')?.addEventListener('click', saveTemplate);
   document.getElementById('btn-import')?.addEventListener('click', () => fileInput.click());
   document.getElementById('btn-export')?.addEventListener('click', exportTemplate);
-  btnRun?.addEventListener('click', runCurrent);
+  btnRun?.addEventListener('click', () => runCurrent());
   btnStop?.addEventListener('click', cancelRunActive);
   document.getElementById('btn-theme')?.addEventListener('click', toggleTheme);
   fileInput?.addEventListener('change', async () => {

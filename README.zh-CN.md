@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/python-3.13-3776AB)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-665%20passing-11ff99)](https://github.com/J-R-R-J/FlowOrder)
 [![License: MPL 2.0](https://img.shields.io/badge/license-MPL%202.0-blue)](LICENSE)
-[![Plugins](https://img.shields.io/badge/plugins-Python%20%2B%20HTML-8A2BE2)]
+[![Plugins](https://img.shields.io/badge/plugins-Python%20%2B%20HTML-8A2BE2)](https://github.com/J-R-R-J/FlowOrder)
 
 [English](README.md) | **简体中文**
 
