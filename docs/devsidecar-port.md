@@ -3,20 +3,14 @@
 时间：2026-11-29
 输入：`提示词/dev-sidecar-master/`（Vue 前端 + 文档）、`提示词/dev-sidecar-master.zip`
 
-## 1. 源码可用性（先于一切）
+## 1. 源码可用性
 
-| 路径 | 状态 | 影响 |
-| --- | --- | --- |
-| `packages/gui/` | 完整（Vue 2/3 + Electron 构建脚本） | 前端产物可保留/复用 |
-| `README.md`、`doc/`、`SECURITY.md` | 完整 | 行为与配置说明可读 |
-| `packages/core` | **0 字节占位文件** | Node 后端核心缺失 |
-| `packages/mitmproxy` | **0 字节占位文件** | MITM 代理核心缺失 |
-| `.zip` 内 `packages/core`、`packages/mitmproxy` | **不存在** | 无法从压缩包补齐 |
+早期提供的 `dev-sidecar-master` 中 `packages/core`、`packages/mitmproxy` 是 0 字节占位；
+用户随后提供真实源码：`提示词/ds-core-8882b035d859d0f9769df8eeb5d18fdb0e59f85a/`
+（`core/src` 156 个 JS，`mitmproxy/src` 同规模）。依赖已审查，见第 2 节。
 
-结论：**无法按模块验收 Node 后端依赖清单，也无法忠实重写 MITM 核心**。
-要满足“保留 Vue 前端产物，仅后端 Python 重写”，需要提供 `packages/core` 与
-`packages/mitmproxy` 的真实源码（或可访问的仓库/子模块）。当前只落地了与
-MITM 解耦、可独立验收的 CA 管理模块。
+已移植：`backend/devsidecar/config.py`（配置合并、`setting.json` 增强模式 `overwall===true`、
+service groups、插件清单 needUnlock），20 个测试。MITM/系统代理/overwall 真实转发仍待移植。
 
 ## 2. 已知依赖（来自 `packages/gui/package.json` 与 README）
 
